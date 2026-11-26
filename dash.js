@@ -1,0 +1,551 @@
+"use strict";
+// Blooming Treasure master dashboard. Every order (website, phone, walk-in, wire) in one place, on top of Hana.
+// Data comes only through the dash_* database functions; each call carries this person's key and device.
+const CH = { web: "Web", phone: "Phone", walkin: "Walk-in", wire: "Wire" };
+const ST = { received: "To make", preparing: "Being made", ready: "Ready", out: "On its way", delivered: "Done", cancelled: "Cancelled" };
+const EV = { "order.received": "Order received", "prep.started": "Started making", "order.ready": "Ready", "pickup.ready": "Ready for pickup",
+  "bloom.photo_added": "Arrangement photo added", "delivery.assigned": "Driver assigned", "delivery.unassigned": "Driver removed",
+  "delivery.booked": "Courier booking", "delivery.out": "Out for delivery", "delivery.completed": "Delivered", "pickup.collected": "Collected",
+  "delivery.failed": "Could not deliver", "delivery.delayed": "Running late", "issue.resolved": "Problem cleared", "order.cancelled": "Cancelled",
+  "note.added": "Note", "media.added": "File added" };
+const SRC = { shopify: "website", hana: "Hana", hana_mark: "marked in Hana, not verified", shopify_mark: "marked in Shopify, not verified", burq: "Burq", driver: "driver", staff: "staff" };
+const MSG = { confirm_phone: "We have your order", bloom_reveal: "Arrangement photo", on_its_way: "On its way", delivered: "Delivered", delivery_problem: "Delivery problem",
+  pickup_ready: "Ready to collect", review_ask: "Review invitation", thank_you_15: "Thank-you 15% code" };
+const MSG_STATE = { shadow: "Recorded only", queued: "Waiting to send", sent: "Sent", skipped: "Skipped", failed: "Failed", held: "On hold" };
+const ACT = { "device.first": "Signed in on a first device", "device.asked": "New device asked for access", "order.view": "Opened an order", "customer.view": "Opened a customer",
+  "orders.search": "Searched orders", "orders.export": "Exported orders", "customers.search": "Searched customers", "order.start": "Started making", "order.ready": "Marked ready", "order.out": "Marked out for delivery",
+  "order.delivered": "Marked delivered", "order.problem": "Marked could not deliver", "order.delayed": "Marked running late", "order.resolve": "Cleared a problem",
+  "order.assign": "Assigned a driver", "order.unassign": "Removed the driver", "order.note": "Added a note", "order.sms_yes": "Recorded yes to texts", "order.sms_no": "Recorded no to texts",
+  "order.burq_quote": "Asked Burq for a price", "order.burq_book": "Confirmed a Burq booking", "order.burq_cancel": "Cancelled a Burq request", "media.add": "Added a file",
+  "driver.claim": "Took a delivery", "driver.start": "Started a delivery", "driver.delivered": "Delivered", "driver.problem": "Reported a problem", "driver.note": "Added a note",
+  "team.add": "Added a person", "team.active": "Switched a person on or off", "team.relink": "Made a new link", "team.rename": "Renamed a person", "team.role": "Changed a role",
+  "team.device": "Approved, blocked or removed a device", "burq.quoted": "Burq price received", "burq.booked": "Burq booking made", "burq.failed": "Burq request failed",
+  "pc.add": "Added a person (shop PC)", "pc.bless": "Approved the shop PC's browser", "pc.disable": "Switched a person off (shop PC)", "pc.enable": "Switched a person on (shop PC)", "pc.device": "Changed a device (shop PC)" };
+const SHOP = [-76.7312, 39.3214], TRACK = "https://bloomingtreasure.com/pages/track#";
+const app = document.getElementById("app"), pick = document.getElementById("pick");
+let home = null, route = { view: "today" }, mounted = "", viewBox, drawerBox, busy = false, detail = null, cust = null, team = null;
+const isOwner = () => home && home.me.role === "owner";
+const open_ = o => !["delivered", "cancelled"].includes(o.status);
+const B = (label, fn, cls = "", more = {}) => el("button", { class: "btn " + cls, type: "button", disabled: busy, onclick: e => { e.stopPropagation(); fn(e); }, ...more }, label);
+const chipRow = (opts, get, set) => el("div", { class: "chips" }, opts.map(([v, label]) => el("button", { class: "chip", type: "button", "aria-pressed": String(get() === v), onclick: () => { set(v); show(); } }, label)));
+const select = (opts, value, on, label) => el("select", { class: "in", "aria-label": label, onchange: e => on(e.target.value) }, opts.map(([v, t]) => el("option", { value: v, selected: v === value }, t)));
+const dayLabel = iso => !iso ? "No date" : iso === home.today ? "Today" : iso === addDays(home.today, 1) ? "Tomorrow" : iso === addDays(home.today, -1) ? "Yesterday" : fmtDate(iso);
+const chTag = o => el("span", { class: "tag " + o.channel }, CH[o.channel] || o.channel);
+const stPill = o => el("span", { class: "st " + o.status }, o.fulfil === "pickup" && o.status === "delivered" ? "Collected" : o.fulfil === "pickup" && o.status === "ready" ? "Ready for pickup" : ST[o.status]);
+const who = o => o.recipient && o.recipient.name || o.for || "";
+
+// ------------------------------------------------------------------------------------------ data + actions
+async function call(fn, body) {
+  try { return await rpc(fn, body); }
+  catch (e) { if (e.code === "LP403" || e.code === "42501") { home = null; gate(e.code === "LP403" ? "pending" : "gone"); } throw e; }
+}
+async function refresh() { home = await call("dash_home"); }
+async function act(o, action, arg = {}, quiet) {
+  if (busy) return; busy = true; show();
+  try { await call("dash_action", { p_order: o.id, p_action: action, p_arg: { nonce: nonce(), ...arg } }); await Promise.all([refresh(), route.order && loadDetail()]); quiet || toast("Saved: " + o.order); }
+  catch (e) { toast("Not saved: " + e.message, true); }
+  finally { busy = false; show(); }
+}
+function nextStep(o) {
+  const pickup = o.fulfil === "pickup", burq = o.delivery && o.delivery.provider === "burq";
+  if (o.problem || o.issue) return ["Sorted, clear it", "resolve"];
+  if (o.status === "received") return ["Start making", "start"];
+  if (o.status === "preparing") return [pickup ? "Ready for pickup" : "Ready", "ready"];
+  if (o.status === "ready") return pickup ? ["Collected", "delivered"] : burq ? null : ["Out for delivery", "out"];
+  if (o.status === "out") return burq ? null : ["Delivered", "delivered"];
+  return null;
+}
+
+// ------------------------------------------------------------------------------------------ shell + routes
+function go(view, extra = "") { location.hash = "#/" + view + extra; }
+const openOrder = id => go(route.view, "/o/" + id), openCustomer = id => go(route.view, "/c/" + id);
+function closeDrawer() { go(route.view); }
+function parseRoute() {
+  const p = location.hash.replace(/^#\/?/, "").split("/");
+  route = { view: views[p[0]] && (isOwner() || !views[p[0]].owner) ? p[0] : "today", order: p[1] === "o" ? p[2] : null, customer: p[1] === "c" ? p[2] : null };
+}
+function shell() {
+  const nav = Object.entries(views).filter(([, v]) => isOwner() || !v.owner).map(([id, v]) => el("button", { class: "nav", type: "button", "data-v": id, onclick: () => go(id) }, icon(id, 20), el("span", {}, v.title)));
+  const find = el("input", { type: "search", placeholder: "Search every order: name, phone, order number, address, card message", "aria-label": "Search orders", id: "find",
+    onkeydown: e => { if (e.key === "Enter" && e.target.value.trim()) { O.q = e.target.value.trim(); O.range = "all"; e.target.value = ""; mounted = ""; go("orders"); if (route.view === "orders") show(); } } });
+  viewBox = el("div", { class: "view" }); drawerBox = el("div");
+  app.replaceChildren(
+    el("nav", { class: "side", "aria-label": "Sections" }, el("div", { class: "brand" }, "Blooming Treasure", el("small", {}, "Orders")), nav, el("div", { class: "sp" }),
+      el("div", { class: "me" }, home.me.name + " · " + (home.me.role === "florist" ? "staff" : home.me.role), el("br"), el("button", { type: "button", onclick: () => confirm("Sign out on this device?") && signOut() }, "Sign out"))),
+    el("main", {}, el("div", { class: "top" }, el("div", { class: "find" }, icon("search", 16), find), el("div", { class: "grow" }), el("span", { id: "mode" }), el("button", { class: "pill", id: "health", type: "button", onclick: systemBox })), viewBox),
+    drawerBox);
+}
+function health() {
+  const age = k => home.beats[k] ? (new Date(home.now) - new Date(home.beats[k].at)) / 60000 : 1e9, hour = new Date().getHours();
+  const late = age("orders") > 6, hana = hour >= 7 && hour < 21 && (age("hana") > 12 || (home.beats.hana && home.beats.hana.info.ok === false));
+  return { late, hana, age, cls: late ? "bad" : hana ? "warn" : "", text: late ? "Shop PC is not sending orders" : hana ? "Hana feed is behind" : "Up to date" };
+}
+function show() {
+  if (!home) return;
+  parseRoute();
+  for (const b of app.querySelectorAll(".nav")) {
+    b.toggleAttribute("aria-current", b.dataset.v === route.view); if (b.dataset.v === route.view) b.setAttribute("aria-current", "page");
+    const n = b.dataset.v === "team" ? home.pending_devices : b.dataset.v === "today" ? home.orders.filter(o => open_(o) && (o.problem || o.issue)).length : 0;
+    const old = b.querySelector("b"); if (old) old.remove(); if (n) b.append(el("b", {}, n));
+  }
+  const h = health(), hp = document.getElementById("health");
+  hp.className = "pill " + h.cls; hp.textContent = h.text;
+  document.getElementById("mode").replaceChildren(home.mode !== "live" ? el("span", { class: "pill note hide-m", title: "Customers are not being emailed or texted yet." }, "Record-only: customers are not messaged") : "");
+  if (mounted !== route.view) { viewBox.replaceChildren(); mounted = route.view; views[mounted].mount(viewBox); scrollTo(0, 0); }
+  views[mounted].update();
+  drawer();
+}
+function gate(state) {
+  clearInterval(gate.t);
+  const msg = { none: ["Open this page from your personal link.", "Ask the owner for your link."],
+    pending: ["This device is waiting for approval", `Ask the owner to approve “${deviceLabel()}” under Team in the dashboard. This page will open by itself once approved.`],
+    blocked: ["This device has been blocked", "Ask the owner if you think this is a mistake."],
+    gone: ["This link is no longer active", "Ask the owner for a new one."], offline: ["Can't reach the order system", "Checking again every few seconds…"] }[state];
+  app.replaceChildren(el("div", { class: "gate" }, el("h1", {}, msg[0]), el("p", { class: "sub" }, msg[1]),
+    state === "none" || state === "offline" ? null : el("button", { class: "btn q", type: "button", onclick: signOut }, "Use a different link")));
+  if (state === "pending" || state === "offline") gate.t = setInterval(async () => { if (await hello() === "approved") { clearInterval(gate.t); start(); } }, 8000);
+}
+async function start() {
+  if (!readLink(false)) return gate("none");
+  const s = await hello();
+  if (s !== "approved") return gate(s);
+  try { await refresh(); } catch (e) { return home || gate("offline"); }
+  shell(); show();
+}
+addEventListener("hashchange", () => { if (home) { if (!location.hash.includes("/o/")) detail = null; if (!location.hash.includes("/c/")) cust = null; show(); } });
+addEventListener("keydown", e => {
+  if (e.key === "Escape") { const m = document.querySelector(".lightbox,.modal"); if (m) m.remove(); else if (route.order || route.customer) closeDrawer(); }
+  if (e.key === "/" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); document.getElementById("find").focus(); }
+});
+const typing = () => /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && document.activeElement.id !== "find";
+async function tick() {
+  if (!home || document.visibilityState !== "visible" || busy) return;
+  try { await refresh(); if (route.order && !typing()) await loadDetail(); } catch (e) { return; }
+  if (!typing()) show();
+}
+setInterval(tick, 15000);
+setInterval(() => { const b = detail && detail.burq; if (b && ["quote_wanted", "book_wanted"].includes(b.state)) tick(); }, 2500);
+document.addEventListener("visibilitychange", tick);
+
+// ------------------------------------------------------------------------------------------ cards
+function card(o, slim) {
+  const d = o.delivery, step = nextStep(o), bad = o.problem || o.issue;
+  if (slim) return el("div", { class: "tk slim", role: "button", tabindex: 0, onclick: () => openOrder(o.id) }, chTag(o), el("b", {}, o.arrangement || "Order"), el("small", {}, who(o) || o.buyer || ""));
+  return el("div", { class: "tk" + (bad ? " bad" : ""), role: "button", tabindex: 0, onclick: () => openOrder(o.id), onkeydown: e => e.key === "Enter" && openOrder(o.id) },
+    el("div", { class: "tags" }, chTag(o), o.fulfil === "pickup" && el("span", { class: "tag pk" }, "Pickup"), o.tone === "quiet" && el("span", { class: "tag q" }, "Sympathy"),
+      bad && el("span", { class: "tag b" }, o.problem === "delayed" ? "Running late" : "Could not deliver"), o.due_date && o.due_date < home.today && open_(o) && el("span", { class: "tag w" }, "Overdue"),
+      el("span", { class: "when" }, [T.day === "today" && o.due_date === home.today ? "" : dayLabel(o.due_date), o.due_window].filter(Boolean).join(" · "))),
+    el("b", {}, o.arrangement || "Order"),
+    el("small", {}, [who(o) && "For " + who(o), [o.city, o.zip].filter(Boolean).join(" ")].filter(Boolean).join(" · ")),
+    el("small", {}, [o.order, o.buyer && "from " + o.buyer, o.card && "card", o.media ? o.media + " file" + (o.media > 1 ? "s" : "") : ""].filter(Boolean).join(" · ")),
+    d && el("small", {}, d.provider === "burq" ? "Burq courier" + (d.driver ? ": " + d.driver.split(" ")[0] : "") + (d.eta && o.status === "out" ? " · arriving " + fmtTime(d.eta) : "") : "Driver: " + d.driver),
+    o.burq && o.burq.state === "quoted" && el("small", {}, el("span", { class: "tag w" }, "Burq price waiting for your OK")),
+    step && el("div", { class: "acts" }, B(step[0], () => act(o, step[1]), "p s")));
+}
+
+// ------------------------------------------------------------------------------------------ Today
+const T = { day: "today", ch: "", ful: "" };
+const views = {};
+views.today = { title: "Today", mount(box) {
+  this.stats = el("div", { class: "stats" }); this.attn = el("div", { class: "attn" }); this.ctl = el("div", { class: "row" }); this.board = el("div", { class: "cols" });
+  box.append(el("h1", {}, new Date(home.today + "T12:00:00").toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })), this.stats, this.attn, this.ctl, this.board);
+}, update() {
+  const t = home.today, all = home.orders, live = all.filter(open_), due = o => !o.due_date || o.due_date <= t;
+  const inDay = o => T.day === "today" ? due(o) : T.day === "tomorrow" ? o.due_date === addDays(t, 1) : o.due_date > addDays(t, 1);
+  const n = st => live.filter(o => o.status === st && due(o)).length, done = all.filter(o => o.status === "delivered");
+  const stat = (v, label, hot) => el("div", { class: "stat" + (hot ? " hot" : "") }, el("b", {}, v), el("span", {}, label));
+  const sales = home.sales ? Object.values(home.sales).reduce((a, b) => a + Number(b || 0), 0) : null;
+  this.stats.replaceChildren(stat(n("received"), "To make"), stat(n("preparing"), "Being made"), stat(n("ready"), "Ready"), stat(n("out"), "On its way"), stat(done.length, "Done today"),
+    stat(live.filter(o => o.due_date === addDays(t, 1)).length, "For tomorrow"), sales != null && stat(money(sales), "Sold today"));
+  const late = live.filter(o => o.due_date && o.due_date < t), trouble = live.filter(o => o.problem || o.issue), h = health(), quotes = live.filter(o => o.burq && o.burq.state === "quoted");
+  const A = (text, fn, bad) => el("button", { type: "button", class: bad ? "bad" : "", onclick: fn }, text);
+  this.attn.replaceChildren(...[
+    h.late && A(`The shop PC has not sent orders for ${Math.round(Math.min(h.age("orders"), 999))} min. Is it on?`, systemBox, true),
+    !h.late && h.hana && A("The Hana feed is behind: phone and walk-in orders may be missing.", systemBox),
+    home.pending_devices > 0 && A(`${home.pending_devices} device${home.pending_devices > 1 ? "s" : ""} waiting for your approval`, () => go("team")),
+    ...trouble.map(o => A(`${o.order}: ${o.problem === "delayed" ? "running late" : "could not be delivered"}`, () => openOrder(o.id), true)),
+    late.length > 0 && A(`${late.length} overdue: ` + late.slice(0, 4).map(o => o.order).join(", ") + (late.length > 4 ? "…" : ""), () => { T.day = "today"; show(); }),
+    ...quotes.map(o => A(`${o.order}: Burq price ${money(o.burq.quote && o.burq.quote.fee)} waiting for your OK`, () => openOrder(o.id)))].filter(Boolean));
+  const cnt = id => live.filter(o => id === "today" ? due(o) : id === "tomorrow" ? o.due_date === addDays(t, 1) : o.due_date > addDays(t, 1)).length;
+  this.ctl.replaceChildren(chipRow([["today", `Today (${cnt("today")})`], ["tomorrow", `Tomorrow (${cnt("tomorrow")})`], ["later", `Later (${cnt("later")})`]], () => T.day, v => T.day = v),
+    el("div", { class: "grow" }), chipRow([["", "All"], ...Object.entries(CH)], () => T.ch, v => T.ch = v), chipRow([["", "Both"], ["delivery", "Delivery"], ["pickup", "Pickup"]], () => T.ful, v => T.ful = v));
+  const list = all.filter(o => (o.status === "delivered" ? T.day === "today" : inDay(o)) && (!T.ch || o.channel === T.ch) && (!T.ful || o.fulfil === T.ful));
+  this.board.replaceChildren(...Object.entries(ST).slice(0, 5).map(([st, label]) => { const xs = list.filter(o => o.status === st);
+    return el("section", { class: "col" }, el("h2", {}, st === "delivered" ? "Done today" : label, el("span", {}, xs.length)), xs.length ? xs.map(o => card(o, st === "delivered")) : el("div", { class: "empty" }, "Nothing here")); }));
+} };
+
+// ------------------------------------------------------------------------------------------ Orders (search + history)
+const O = { q: "", channel: "", status: "", fulfil: "", range: "30", by: "due", from: "", to: "", rows: [], total: 0, sum: 0, loading: false };
+function orderQuery(extra) {
+  const t = home.today, r = O.range, digits = O.q.replace(/\D/g, "");
+  const from = r === "custom" ? O.from : r === "all" ? "" : r === "today" ? t : r === "next" ? t : addDays(t, -Number(r)), to = r === "custom" ? O.to : r === "next" ? addDays(t, 30) : r === "all" ? "" : r === "today" ? t : O.by === "due" ? addDays(t, 30) : t;
+  return { q: /^[\d\s().+-]{7,}$/.test(O.q) ? digits.slice(-10) : O.q, channel: O.channel, status: O.status, fulfil: O.fulfil, by: O.by, from, to, ...extra };
+}
+async function loadOrders(more) {
+  O.loading = true; views.orders.update();
+  try { const r = await call("dash_orders", { p_q: orderQuery({ limit: 60, offset: more ? O.rows.length : 0 }) }); O.rows = more ? O.rows.concat(r.rows) : r.rows; O.total = r.total; O.sum = r.sum; }
+  catch (e) { toast(e.message, true); }
+  O.loading = false; if (route.view === "orders") views.orders.update();
+}
+async function exportCsv() {
+  const rows = []; let off = 0;
+  for (;;) { const r = await call("dash_orders", { p_q: orderQuery({ limit: 200, offset: off, export: true }) }); rows.push(...r.rows); off += 200; if (off >= r.total || off >= 5000) break; }
+  const cols = [["Order", o => o.order], ["Channel", o => CH[o.channel]], ["Type", o => o.fulfil], ["Status", o => o.status], ["Due", o => o.due_date], ["Placed", o => (o.placed_at || "").slice(0, 16)], ["Buyer", o => o.buyer],
+    ["Recipient", o => who(o)], ["Address", o => o.recipient && o.recipient.address], ["City", o => o.city], ["ZIP", o => o.zip], ["Arrangement", o => o.arrangement], ["Total", o => o.total]];
+  const csv = [cols.map(c => c[0]), ...rows.map(o => cols.map(c => c[1](o)))].map(r => r.map(v => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`).join(",")).join("\r\n");
+  const a = el("a", { href: URL.createObjectURL(new Blob(["﻿" + csv], { type: "text/csv" })), download: `orders-${home.today}.csv` }); document.body.append(a); a.click(); a.remove();
+  toast(`Saved ${rows.length} orders`);
+}
+function orderTable(rows, withDay = true) {
+  return el("div", { class: "wrap" }, el("table", { class: "tbl" }, el("thead", {}, el("tr", {}, ["Due", "Order", "For", "Arrangement", "Status", "Total"].map((h, i) => el("th", { class: i === 5 ? "num" : "" }, h)))),
+    el("tbody", {}, rows.map(o => el("tr", { tabindex: 0, onclick: () => openOrder(o.id), onkeydown: e => e.key === "Enter" && openOrder(o.id) },
+      el("td", {}, withDay ? dayLabel(o.due_date) : "", el("small", {}, o.due_window || "")),
+      el("td", {}, el("div", { class: "tags" }, chTag(o), o.fulfil === "pickup" && el("span", { class: "tag pk" }, "Pickup")), el("small", {}, o.order)),
+      el("td", {}, who(o) || "—", el("small", {}, [[o.city, o.zip].filter(Boolean).join(" "), o.buyer && "from " + o.buyer].filter(Boolean).join(" · "))),
+      el("td", {}, o.arrangement || "—", el("small", {}, [o.card && "card message", o.media ? o.media + " file" + (o.media > 1 ? "s" : "") : ""].filter(Boolean).join(" · "))),
+      el("td", {}, stPill(o), (o.problem || o.issue) && el("small", {}, o.problem === "delayed" ? "running late" : "could not deliver")),
+      el("td", { class: "num" }, money(o.total)))))));
+}
+views.orders = { title: "Orders", mount(box) {
+  const re = () => loadOrders(), q = el("input", { class: "in grow", type: "search", value: O.q, placeholder: "Name, phone, order number, address, card message…", "aria-label": "Search", oninput: e => { O.q = e.target.value.trim(); clearTimeout(this.t); this.t = setTimeout(re, 350); } });
+  this.dates = el("span", { class: "row" });
+  this.out = el("div", { class: "view", style: "padding:0" });
+  box.append(el("h1", {}, "Orders"), el("div", { class: "row" }, q,
+    select([["", "Every channel"], ...Object.entries(CH)], O.channel, v => { O.channel = v; re(); }, "Channel"),
+    select([["", "Any status"], ["open", "Open"], ["problem", "Has a problem"], ...Object.entries(ST)], O.status, v => { O.status = v; re(); }, "Status"),
+    select([["", "Delivery + pickup"], ["delivery", "Delivery"], ["pickup", "Pickup"]], O.fulfil, v => { O.fulfil = v; re(); }, "Type"),
+    select([["today", "Today"], ["next", "Coming up"], ["7", "Last 7 days"], ["30", "Last 30 days"], ["90", "Last 90 days"], ["all", "All time"], ["custom", "Pick dates"]], O.range, v => { O.range = v; this.datesUi(); re(); }, "Dates"),
+    select([["due", "by delivery day"], ["placed", "by order day"]], O.by, v => { O.by = v; re(); }, "Date kind"), this.dates,
+    isOwner() && B("Save as spreadsheet", () => exportCsv().catch(e => toast(e.message, true)), "q")), this.out);
+  this.datesUi(); loadOrders();
+}, datesUi() {
+  const d = k => el("input", { class: "in", type: "date", value: O[k], "aria-label": k === "from" ? "From" : "To", onchange: e => { O[k] = e.target.value; loadOrders(); } });
+  this.dates.replaceChildren(...(O.range === "custom" ? [d("from"), "to", d("to")] : []));
+}, update() {
+  if (!this.out) return;
+  this.out.replaceChildren(el("div", { class: "sub" }, O.loading && !O.rows.length ? "Searching…" : `${O.total} order${O.total === 1 ? "" : "s"}` + (isOwner() ? ` · ${money(O.sum)} (cancelled left out)` : "")),
+    O.rows.length ? orderTable(O.rows) : !O.loading && el("div", { class: "card empty" }, "No orders match. Try a wider date range or fewer filters."),
+    O.rows.length < O.total && el("div", { class: "row" }, B(O.loading ? "Loading…" : "Show more", () => loadOrders(true), "q")));
+} };
+
+// ------------------------------------------------------------------------------------------ Deliveries + live map
+const D = { day: "today" };
+let mapLib, mapStyle;
+const ROAD = { mw: ["#FBD468", "#E3AE3D"], main: ["#FDEBAE", "#E6CC84"], mid: ["#FFFFFF", "#D9D3C7"], minor: ["#FFFFFF", "#E4DFD6"] };
+const FILL = { park: "#CBE8BF", landcover_wood: "#C3E2B5", landcover_grass: "#D3ECC8", landuse_cemetery: "#DCE8CF", landuse_residential: "#F0ECE5", water: "#A8D5F4", building: "#E9E4DB" };
+function tune(style) {       // same look as the customer tracking page: soft land, white streets, yellow highways, no clutter
+  const drop = /^(natural_earth|building-3d|poi_|road_one_way|road_area_pattern|landcover_wetland|landcover_ice|park_outline|airport)/;
+  style.layers = style.layers.filter(l => !drop.test(l.id)).map(l => {
+    const p = l.paint = Object.assign({}, l.paint), id = l.id;
+    if (id === "background") p["background-color"] = "#F4F1EA";
+    else if (FILL[id]) { p["fill-color"] = FILL[id]; delete p["fill-pattern"]; }
+    else if (l.type === "line" && l["source-layer"] === "transportation" && !/rail|path|pedestrian/.test(id))
+      p["line-color"] = ROAD[/motorway/.test(id) ? "mw" : /trunk_primary/.test(id) ? "main" : /secondary_tertiary|link/.test(id) ? "mid" : "minor"][/_casing$/.test(id) ? 1 : 0];
+    return l;
+  });
+  return style;
+}
+function loadMapLib() {
+  return mapLib = mapLib || Promise.all([
+    new Promise((ok, bad) => { const s = el("script", { src: "vendor/maplibre-gl.js" }); s.onload = ok; s.onerror = bad; document.head.append(el("link", { rel: "stylesheet", href: "vendor/maplibre-gl.css" }), s); }),
+    fetch("https://tiles.openfreemap.org/styles/liberty").then(r => r.json()).then(tune).then(s => { mapStyle = s; })]);
+}
+// A map in `node` showing points [{lng, lat, label, cls}] and an optional trail [[lat, lng], …]. Call again to update.
+async function drawMap(node, points, trail) {
+  try { await loadMapLib(); } catch (e) { node.textContent = "The map could not load."; return; }
+  if (!node.isConnected) return;
+  let m = node._map;
+  if (!m) {
+    m = node._map = new maplibregl.Map({ container: node, style: mapStyle, center: SHOP, zoom: 10.5, maxZoom: 17, attributionControl: { compact: true }, dragRotate: false, pitchWithRotate: false });
+    m._marks = []; await new Promise(ok => m.once("load", ok));
+    m.addSource("trail", { type: "geojson", data: { type: "Feature", geometry: { type: "LineString", coordinates: [] } } });
+    m.addLayer({ id: "trail", type: "line", source: "trail", paint: { "line-color": "#C9617F", "line-width": 4, "line-opacity": .75 }, layout: { "line-cap": "round", "line-join": "round" } });
+  }
+  m._marks.forEach(x => x.remove());
+  const all = [{ lng: SHOP[0], lat: SHOP[1], label: "Shop", cls: "shop" }, ...points];
+  m._marks = all.map(p => new maplibregl.Marker({ element: el("div", {}, el("div", { class: "mlabel" }, p.label), el("div", { class: "dot " + (p.cls || "") })) }).setLngLat([p.lng, p.lat]).addTo(m));
+  const line = (trail || []).map(t => [t[1], t[0]]);
+  if (m.getSource("trail")) m.getSource("trail").setData({ type: "Feature", geometry: { type: "LineString", coordinates: line } });
+  const key = JSON.stringify([points.length, line.length > 0]);
+  if (node._fit !== key && (points.length || line.length)) { node._fit = key; const b = new maplibregl.LngLatBounds(); [...all.map(p => [p.lng, p.lat]), ...line].forEach(c => b.extend(c)); m.fitBounds(b, { padding: 50, maxZoom: 14, duration: 0 }); }
+}
+const livePoints = () => [
+  ...home.drivers.filter(d => d.pos).map(d => ({ ...d.pos, label: d.name.split(" ")[0] + " · " + fmtTime(d.pos.at) })),
+  ...home.orders.filter(o => o.status === "out" && o.delivery && o.delivery.provider === "burq" && o.delivery.lat).map(o => ({ lat: o.delivery.lat, lng: o.delivery.lng, label: "Burq · " + (who(o) || o.order), cls: "b" }))];
+function driverPick(o) {
+  const d = o.delivery;
+  return el("select", { class: "in", "aria-label": "Driver for " + o.order, disabled: busy, onclick: e => e.stopPropagation(), onchange: e => e.target.value === "-" ? act(o, "unassign") : e.target.value && act(o, "assign", { driver_id: e.target.value }) },
+    el("option", { value: "" }, d ? "Driver: " + d.driver : "Assign a driver"), home.drivers.map(x => el("option", { value: x.id }, x.name)), d && el("option", { value: "-" }, "No driver"));
+}
+const canPlan = o => o.fulfil === "delivery" && ["received", "preparing", "ready"].includes(o.status) && !(o.delivery && o.delivery.provider === "burq");
+views.deliveries = { title: "Deliveries", mount(box) {
+  this.ctl = el("div", { class: "row" }); this.map = el("div", { class: "map" }); this.out = el("div", { class: "view", style: "padding:0" });
+  box.append(el("h1", {}, "Deliveries"), this.ctl, el("div", { class: "grid2" }, this.out, el("div", { class: "card" }, el("h2", {}, "Where everyone is right now"), this.map,
+    el("p", { class: "sub" }, "Shop drivers show while their driver page is open on a delivery. Burq couriers show once they have the flowers."))));
+}, update() {
+  const t = home.today, day = D.day === "today" ? t : addDays(t, 1);
+  const xs = home.orders.filter(o => o.fulfil === "delivery" && o.status !== "cancelled" && (D.day === "today" ? (o.status === "delivered" || !o.due_date || o.due_date <= t) : o.due_date === day));
+  this.ctl.replaceChildren(chipRow([["today", "Today"], ["tomorrow", "Tomorrow"]], () => D.day, v => D.day = v), el("span", { class: "sub" }, `${xs.filter(open_).length} to go, ${xs.filter(o => o.status === "delivered").length} delivered`));
+  const row = o => el("div", { class: "tk", role: "button", tabindex: 0, onclick: () => openOrder(o.id) },
+    el("div", { class: "tags" }, chTag(o), stPill(o), (o.problem || o.issue) && el("span", { class: "tag b" }, o.problem === "delayed" ? "Running late" : "Could not deliver"), el("span", { class: "when" }, [o.due_date !== day && open_(o) ? dayLabel(o.due_date) : "", o.due_window].filter(Boolean).join(" · "))),
+    el("b", {}, who(o) || o.order), el("small", {}, o.recipient ? [o.recipient.address, o.city, o.zip].filter(Boolean).join(", ") : "No address on this order"),
+    el("small", {}, [o.arrangement, o.order].filter(Boolean).join(" · ")),
+    o.delivery && o.delivery.provider === "burq" && el("small", {}, "Burq: " + (o.delivery.status || "").replace(/_/g, " ") + (o.delivery.eta && o.status === "out" ? " · arriving " + fmtTime(o.delivery.eta) : "")),
+    canPlan(o) && el("div", { class: "acts" }, driverPick(o), burqLine(o, true)));
+  const group = (title, list) => list.length ? el("section", { class: "col" }, el("h2", {}, title, el("span", {}, list.length)), list.map(row)) : null;
+  const live = xs.filter(open_), none = live.filter(o => !o.delivery), mine = id => live.filter(o => o.delivery && o.delivery.provider === "own" && o.delivery.driver_id === id);
+  this.out.replaceChildren(...[group("Needs a driver or a courier", none), ...home.drivers.map(d => group(d.name, mine(d.id))), group("Burq couriers", live.filter(o => o.delivery && o.delivery.provider === "burq")),
+    group("Delivered", xs.filter(o => o.status === "delivered"))].filter(Boolean), xs.length ? null : el("div", { class: "card empty" }, "No deliveries for this day yet."));
+  drawMap(this.map, livePoints());
+} };
+
+// "Burq it": ask the shop PC for Burq's price, show it, book on one confirm. Nothing is booked without that confirm.
+function burqLine(o, compact) {
+  const b = o.burq, test = b && b.test ? el("span", { class: "tag w", title: "Test mode: no courier is booked and nothing is charged." }, "TEST") : null;
+  if (!b || b.state === "failed" || (b.state === "booked" && b.test)) return el("span", { class: "acts" },
+    B("Burq it", () => act(o, "burq_quote", {}, true), compact ? "s" : ""), b && b.state === "failed" && el("small", { class: "tag b" }, b.error || "Burq request failed"),
+    b && b.state === "booked" && el("small", { class: "sub" }, "Test booking worked. No courier was booked."));
+  if (b.state === "quote_wanted") return el("span", { class: "acts" }, el("small", {}, "Getting Burq's price…"), B("Cancel", () => act(o, "burq_cancel", {}, true), "q s"));
+  if (b.state === "book_wanted") return el("small", {}, "Booking the courier…");
+  if (b.state === "booked") return el("small", {}, "Burq courier booked.");
+  const q = b.quote || {};
+  return el("span", { class: "acts" }, test, el("b", {}, "Burq: " + money(q.fee)), q.dropoff_eta && el("small", {}, "there by about " + fmtTime(q.dropoff_eta)),
+    B("Confirm booking", () => confirm(`Book a Burq courier for ${o.order} at ${money(q.fee)}?` + (b.test ? "\n\nTEST MODE: no courier is booked, nothing is charged." : "\n\nThis books a real courier and Burq will charge the shop.")) && act(o, "burq_book", { job: b.id }, true), "p s"),
+    B("Cancel", () => act(o, "burq_cancel", {}, true), "q s"));
+}
+
+// ------------------------------------------------------------------------------------------ the order panel
+async function loadDetail() { if (route.order) { const d = await call("dash_order", { p_order: route.order }); if (route.order === d.id) detail = d; } }
+function drawer() {
+  if (route.customer) return customerDrawer();
+  if (!route.order) { drawerBox.replaceChildren(); return; }
+  if (!detail || detail.id !== route.order) {
+    drawerBox.replaceChildren(el("div", { class: "scrim", onclick: closeDrawer }), el("aside", { class: "drawer" }, el("div", { class: "center" }, "Opening…")));
+    loadDetail().then(drawer).catch(e => { toast(e.message, true); closeDrawer(); });
+    return;
+  }
+  const o = detail, x = o.detail || {}, r = o.recipient, c = o.customer, d = o.delivery, step = nextStep(o), rank = ["received", "preparing", "ready", "out", "delivered"].indexOf(o.status);
+  const addr = r ? [r.address, r.city, r.state, r.zip].filter(Boolean).join(", ") : "";
+  const sec = (title, ...kids) => kids.flat().some(Boolean) ? el("section", { class: "sec" }, el("h3", {}, title), kids) : null;
+  const kv = pairs => el("dl", { class: "kv" }, pairs.filter(p => p && p[1] != null && p[1] !== "" && p[1] !== "$0.00").map(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]));
+  const m = x.money || {};
+  if (!drawer.note || drawer.noteFor !== o.id) { drawer.note = el("textarea", { class: "in", placeholder: "Add a note for the team (customers never see notes)", "aria-label": "Note" }); drawer.noteFor = o.id; drawer.bar = el("div"); }
+  const upload = kind => { pick.onchange = async () => { const files = [...pick.files]; pick.value = "";
+    for (const [i, f] of files.entries()) { try { await uploadMedia(o.id, f, kind, "", p => drawer.bar.replaceChildren(el("small", {}, `Sending ${i + 1} of ${files.length}…`), el("div", { class: "bar2" }, el("i", { style: `width:${Math.round(p * 100)}%` })))); }
+      catch (e) { toast(`${f.name}: ${e.message}`, true); } }
+    drawer.bar.replaceChildren(); await Promise.all([loadDetail(), refresh()]); show(); toast(files.length > 1 ? `${files.length} files added` : "File added"); }; pick.click(); };
+  const moves = [step && B(step[0], () => act(o, step[1]), "p"),
+    o.status === "received" && B(o.fulfil === "pickup" ? "Ready for pickup" : "Ready", () => act(o, "ready")),
+    o.status === "out" && B("Running late", () => act(o, "delayed"), "d"), o.status === "out" && B("Could not deliver", () => act(o, "problem"), "d"),
+    o.status === "out" && d && d.provider === "burq" && B("Mark delivered", () => act(o, "delivered"))].filter(Boolean);
+  const texts = !c || !c.phones.length || !open_(o) ? null : o.sms_updates ? el("div", { class: "acts" }, el("small", {}, "Order texts are on for this buyer."), B("They said no", () => act(o, "sms_no"), "q s"))
+    : el("div", { class: "acts" }, el("small", {}, o.sms_asked ? "Buyer said no to texts." : "Ask: “May we text you updates about this order?”"), B("Said yes", () => act(o, "sms_yes"), "s"), !o.sms_asked && B("Said no", () => act(o, "sms_no"), "q s"));
+  const mapNode = (o.trail.length || (d && d.lat)) ? (drawer.map && drawer.mapFor === o.id ? drawer.map : (drawer.mapFor = o.id, drawer.map = el("div", { class: "map" }))) : null;
+  drawerBox.replaceChildren(el("div", { class: "scrim", onclick: closeDrawer }), el("aside", { class: "drawer", "aria-label": "Order " + o.order },
+    el("header", {}, el("div", { class: "row" }, el("h2", {}, o.arrangement || "Order"), el("button", { class: "x", type: "button", "aria-label": "Close", onclick: closeDrawer }, icon("close", 20))),
+      el("div", { class: "tags" }, chTag(o), stPill(o), o.fulfil === "pickup" && el("span", { class: "tag pk" }, "Pickup"), o.tone === "quiet" && el("span", { class: "tag q" }, "Sympathy: quiet wording"),
+        (o.problem || o.issue) && el("span", { class: "tag b" }, o.problem === "delayed" ? "Running late" : "Could not deliver"), x.hana_status === "Rejected" && el("span", { class: "tag b" }, "Rejected in Hana"),
+        el("span", { class: "sub" }, [o.order, dayLabel(o.due_date), o.due_window].filter(Boolean).join(" · "))),
+      o.status !== "cancelled" && el("div", { class: "steps", title: ST[o.status] }, [0, 1, 2, 3, 4].map(i => el("span", { class: i <= rank ? "on" : "" }))),
+      moves.length ? el("div", { class: "acts" }, moves) : null),
+    el("div", { class: "body" },
+      o.fulfil === "delivery" && sec("Deliver to", r ? [el("b", {}, r.name || o.for || ""), el("div", {}, addr),
+        el("div", { class: "acts" }, el("a", { class: "btn s q", href: "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(addr), target: "_blank", rel: "noopener noreferrer" }, icon("pin", 15), " Map"),
+          r.phone && el("a", { class: "btn s q", href: "tel:" + r.phone }, icon("phone", 15), " " + phoneNice(r.phone)), B("Copy address", () => copyText(addr, "Address"), "s q"))] : el("small", {}, "No address on this order."),
+        o.instructions && el("div", { class: "quote" }, o.instructions)),
+      o.fulfil === "pickup" && o.instructions && sec("Instructions", el("div", { class: "quote" }, o.instructions)),
+      o.fulfil === "delivery" && o.status !== "cancelled" && sec("Delivery",
+        d && kv([[d.provider === "burq" ? "Burq courier" : "Shop driver", d.driver || "not assigned yet"], ["Vehicle", d.vehicle], ["Status", (d.status || "").replace(/_/g, " ")], ["Arriving about", o.status === "out" ? fmtTime(d.eta) : ""],
+          d.tracking_url && ["Burq tracking", el("a", { href: d.tracking_url, target: "_blank", rel: "noopener noreferrer" }, "open")]]),
+        canPlan(o) && el("div", { class: "acts" }, driverPick(o)), canPlan(o) && burqLine(o), mapNode,
+        o.deliveries.filter(y => y.proof_url).map(y => el("a", { class: "btn s q", href: y.proof_url, target: "_blank", rel: "noopener noreferrer" }, "Burq's delivery photo"))),
+      x.card && sec(["Card message ", B("Copy", () => copyText(x.card, "Card message"), "s q")], el("div", { class: "quote" }, x.card)),
+      sec("Photos and videos", o.media_list.length ? el("div", { class: "tiles" }, o.media_list.map(mediaTile)) : el("small", { class: "sub" }, "Nothing added yet."), drawer.bar,
+        el("div", { class: "acts" }, B([icon("camera", 15), " Arrangement photo"], () => upload("bloom"), "s", { title: "The buyer sees this on the tracking page, and it marks the order ready." }),
+          B("Delivery proof", () => upload("proof"), "s q"), B("Other", () => upload("other"), "s q")),
+        el("small", { class: "sub" }, "Photos are kept for good. Videos are compressed by the shop PC and also saved in its Blooming Treasure Orders folder.")),
+      sec("Items", (x.items || []).map(it => el("div", { class: "row" }, el("span", { class: "grow" }, (Number(it.qty) > 1 ? it.qty + " × " : "") + it.name), el("span", {}, money(it.amount)))),
+        kv([["Products", money(m.product)], ["Delivery", money(m.delivery)], ["Wire relay", money(m.relay)], ["Tax", money(m.tax)], ["Discount", m.discount && Number(m.discount) ? "-" + money(m.discount) : ""], ["Tip", money(m.tip)],
+          ["Total", el("b", {}, money(o.total))], ["Paid by", x.payment], ["Coupon", x.coupon], ["Taken by", x.taken_by], ["Occasion", o.occasion]]),
+        x.extras && kv(Object.entries(x.extras).filter(([k]) => !["To", "Delivery date", "Pickup date", "Sender phone", "Occasion"].includes(k)))),
+      sec("Buyer", c ? [el("div", { class: "row" }, el("b", { class: "grow" }, c.name || "No name"), B(`${c.orders} order${c.orders === 1 ? "" : "s"} · ${money(c.spent)}`, () => openCustomer(c.id), "s q")),
+        el("div", { class: "acts" }, c.phones.map(p => el("a", { class: "btn s q", href: "tel:" + p }, icon("phone", 15), " " + phoneNice(p))), c.emails.map(e => el("a", { class: "btn s q", href: "mailto:" + e }, e))), texts]
+        : el("small", {}, x.buyer || "No buyer details", x.wire_no ? " · wire order " + x.wire_no : "", o.channel === "walkin" ? " (walk-in sales have no customer record)" : "")),
+      o.channel !== "walkin" && o.channel !== "wire" && sec("Customer's tracking page", el("div", { class: "acts" }, B("Copy link", () => copyText(TRACK + o.token, "Tracking link"), "s q"),
+        el("a", { class: "btn s q", href: TRACK + o.token, target: "_blank", rel: "noopener noreferrer" }, "Open")),
+        o.messages.length ? el("ul", { class: "tl" }, o.messages.map(g => el("li", {}, el("time", {}, fmtStamp(g.sent_at || g.send_after)), el("span", {}, MSG[g.template] || g.template, " · ", MSG_STATE[g.state] || g.state, g.channel ? " by " + g.channel : "")))) : null),
+      sec("Notes and history", drawer.note, el("div", { class: "acts" }, B("Add note", () => drawer.note.value.trim() && act(o, "note", { text: drawer.note.value.trim() }).then(() => { drawer.note.value = ""; }), "s")),
+        el("ul", { class: "tl" }, o.events.slice().reverse().map(e => el("li", {}, el("time", {}, fmtStamp(e.at)), el("span", {}, el("b", {}, EV[e.type] || e.type), e.note ? ": " + e.note : "", el("small", { class: "sub" }, " · " + [e.by, SRC[e.source] || e.source].filter(Boolean).join(", "))))))),
+      o.audit && o.audit.length ? sec("Who did what (owner only)", el("ul", { class: "tl" }, o.audit.map(a => el("li", {}, el("time", {}, fmtStamp(a.at)), el("span", {}, (a.actor || "Someone") + ": " + (ACT[a.action] || a.action)))))) : null)));
+  if (mapNode) drawMap(mapNode, d && d.lat ? [{ lat: d.lat, lng: d.lng, label: (d.driver || "Driver").split(" ")[0] + " · " + fmtTime(d.located_at), cls: d.provider === "burq" ? "b" : "" }] : [], o.trail);
+}
+
+// ------------------------------------------------------------------------------------------ Customers
+const C = { q: "", sort: "recent", rows: [], total: 0, repeat: 0 };
+async function loadCustomers(more) {
+  try { const digits = C.q.replace(/\D/g, ""), r = await call("dash_customers", { p_q: { q: /^[\d\s().+-]{7,}$/.test(C.q) ? digits.slice(-10) : C.q, sort: C.sort, limit: 60, offset: more ? C.rows.length : 0 } });
+    C.rows = more ? C.rows.concat(r.rows) : r.rows; C.total = r.total; C.repeat = r.repeat; } catch (e) { toast(e.message, true); }
+  if (route.view === "customers") views.customers.update();
+}
+views.customers = { title: "Customers", mount(box) {
+  this.out = el("div", { class: "view", style: "padding:0" });
+  box.append(el("h1", {}, "Customers"), el("div", { class: "row" },
+    el("input", { class: "in grow", type: "search", value: C.q, placeholder: "Name, phone or email", "aria-label": "Search customers", oninput: e => { C.q = e.target.value.trim(); clearTimeout(this.t); this.t = setTimeout(() => loadCustomers(), 350); } }),
+    select([["recent", "Most recent first"], ["spent", "Biggest spenders"], ["orders", "Most orders"], ["name", "A to Z"]], C.sort, v => { C.sort = v; loadCustomers(); }, "Sort")),
+    el("p", { class: "sub" }, "People who ordered on the website or by phone. Walk-in sales and wire orders have no customer record."), this.out);
+  loadCustomers();
+}, update() {
+  this.out.replaceChildren(el("div", { class: "sub" }, `${C.total} customer${C.total === 1 ? "" : "s"} · ${C.repeat} ordered more than once`),
+    C.rows.length ? el("div", { class: "wrap" }, el("table", { class: "tbl" }, el("thead", {}, el("tr", {}, ["Customer", "Contact", "Orders", "Spent", "Last order"].map((h, i) => el("th", { class: i === 2 || i === 3 ? "num" : "" }, h)))),
+      el("tbody", {}, C.rows.map(c => el("tr", { tabindex: 0, onclick: () => openCustomer(c.id), onkeydown: e => e.key === "Enter" && openCustomer(c.id) },
+        el("td", {}, c.name || "No name", c.sms && el("small", {}, "texts OK")), el("td", {}, phoneNice(c.phone), el("small", {}, c.email || "")),
+        el("td", { class: "num" }, c.orders), el("td", { class: "num" }, money(c.spent)), el("td", {}, fmtDate(c.last))))))) : el("div", { class: "card empty" }, "No customers match."),
+    C.rows.length < C.total && el("div", { class: "row" }, B("Show more", () => loadCustomers(true), "q")));
+} };
+function customerDrawer() {
+  if (!cust || cust.id !== route.customer) {
+    drawerBox.replaceChildren(el("div", { class: "scrim", onclick: closeDrawer }), el("aside", { class: "drawer" }, el("div", { class: "center" }, "Opening…")));
+    call("dash_customer", { p_customer: route.customer }).then(c => { cust = c; drawer(); }).catch(e => { toast(e.message, true); closeDrawer(); });
+    return;
+  }
+  const c = cust, live = c.orders.filter(o => o.status !== "cancelled"), spent = live.reduce((a, o) => a + Number(o.total || 0), 0);
+  const sec = (title, ...kids) => el("section", { class: "sec" }, el("h3", {}, title), kids);
+  drawerBox.replaceChildren(el("div", { class: "scrim", onclick: closeDrawer }), el("aside", { class: "drawer", "aria-label": "Customer" },
+    el("header", {}, el("div", { class: "row" }, el("h2", {}, c.name || "Customer"), el("button", { class: "x", type: "button", "aria-label": "Close", onclick: closeDrawer }, icon("close", 20))),
+      el("div", { class: "stats" }, [[live.length, "Orders"], [money(spent), "Spent"], [live.length ? money(spent / live.length) : "", "Average"], [fmtDate(c.since), "First seen"]].map(([v, l]) => el("div", { class: "stat" }, el("b", { style: "font-size:1.15rem" }, v), el("span", {}, l))))),
+    el("div", { class: "body" },
+      sec("Contact", el("div", { class: "acts" }, c.phones.map(p => el("a", { class: "btn s q", href: "tel:" + p }, icon("phone", 15), " " + phoneNice(p))), c.emails.map(e => el("a", { class: "btn s q", href: "mailto:" + e }, e))),
+        el("small", { class: "sub" }, c.phones.length ? (c.sms_updates ? "Order-update texts: yes." : "Order-update texts: no answer or said no.") + " Offers by text: " + (c.sms_marketing ? "yes." : "never asked.") : "No mobile number on file.")),
+      c.recipients.length ? sec("Sends flowers to", el("div", { class: "tags" }, c.recipients.map(n => el("span", { class: "tag q" }, n)))) : null,
+      sec("Orders", c.orders.map(o => el("div", { class: "tk", role: "button", tabindex: 0, onclick: () => go(route.view, "/o/" + o.id) }, el("div", { class: "tags" }, chTag(o), stPill(o), el("span", { class: "when" }, fmtDate(o.due_date || o.placed_at))),
+        el("b", {}, o.arrangement || "Order"), el("small", {}, [who(o) && "For " + who(o), o.order, money(o.total)].filter(Boolean).join(" · "))))),
+      c.messages.length ? sec("Messages", el("ul", { class: "tl" }, c.messages.map(g => el("li", {}, el("time", {}, fmtStamp(g.sent_at || g.send_after)), el("span", {}, (MSG[g.template] || g.template) + " · " + (MSG_STATE[g.state] || g.state) + " · " + g.order))))) : null,
+      c.consents.length ? sec("Text permission history", el("ul", { class: "tl" }, c.consents.map(k => el("li", {}, el("time", {}, fmtStamp(k.at)), el("span", {}, (k.state === "granted" ? "Yes" : "No") + " to " + (k.purpose === "marketing" ? "offers" : "order updates"), el("small", { class: "sub" }, " · " + k.source)))))) : null)));
+}
+
+// ------------------------------------------------------------------------------------------ Messages
+const M = { state: "", rows: null };
+views.messages = { title: "Messages", mount(box) {
+  this.ctl = el("div"); this.out = el("div");
+  box.append(el("h1", {}, "Messages to customers"), el("p", { class: "sub" }, home.mode === "live" ? "Emails and texts the system sends about each order." :
+    "Record-only: nothing here has been sent. This is what customers WOULD have received, so you can check it before going live."), this.ctl, this.out);
+  this.load();
+}, async load() { try { M.rows = await call("dash_messages", { p_q: { state: M.state } }); } catch (e) { toast(e.message, true); } this.update(); },
+update() {
+  this.ctl.replaceChildren(chipRow([["", "All"], ...Object.entries(MSG_STATE).filter(([k]) => k !== "held")], () => M.state, v => { M.state = v; this.load(); }));
+  this.out.replaceChildren(!M.rows ? el("div", { class: "center" }, "Loading…") : !M.rows.length ? el("div", { class: "card empty" }, "No messages.") :
+    el("div", { class: "wrap" }, el("table", { class: "tbl" }, el("thead", {}, el("tr", {}, ["When", "Message", "Buyer", "Order", "State"].map(h => el("th", {}, h)))),
+      el("tbody", {}, M.rows.map(g => el("tr", { tabindex: 0, onclick: () => openOrder(g.order_id) }, el("td", {}, fmtStamp(g.sent_at || g.send_after)), el("td", {}, MSG[g.template] || g.template),
+        el("td", {}, g.buyer || "—"), el("td", {}, el("span", { class: "tag " + g.order_channel }, CH[g.order_channel]), " " + g.order), el("td", {}, MSG_STATE[g.state] || g.state, g.error && el("small", {}, g.error))))))));
+} };
+
+// ------------------------------------------------------------------------------------------ Reports (owner)
+const R = { days: "30", data: null };
+const CH_COLOR = { web: "#2F5D45", phone: "#D9A441", walkin: "#8B7BB8", wire: "#5B86B8" };
+views.reports = { title: "Reports", owner: true, mount(box) {
+  this.ctl = el("div"); this.out = el("div", { class: "view", style: "padding:0" });
+  box.append(el("h1", {}, "Reports"), this.ctl, this.out); this.load();
+}, async load() { R.data = null; this.update(); try { R.data = await call("dash_report", { p_from: addDays(home.today, 1 - Number(R.days)), p_to: home.today }); } catch (e) { toast(e.message, true); } this.update(); },
+update() {
+  this.ctl.replaceChildren(chipRow([["7", "7 days"], ["30", "30 days"], ["90", "90 days"], ["365", "12 months"]], () => R.days, v => { R.days = v; this.load(); }));
+  const r = R.data; if (!r) return this.out.replaceChildren(el("div", { class: "center" }, "Adding it up…"));
+  const days = {}; for (const x of r.days) (days[x.d] = days[x.d] || {})[x.channel] = Number(x.total);
+  const keys = Object.keys(days).sort(), max = Math.max(1, ...keys.map(k => Object.values(days[k]).reduce((a, b) => a + b, 0)));
+  const stat = (v, l) => el("div", { class: "stat" }, el("b", {}, v), el("span", {}, l));
+  const table = (title, head, rows) => el("div", { class: "card" }, el("h2", {}, title), rows.length ? el("table", { class: "tbl" }, el("thead", {}, el("tr", {}, head.map((h, i) => el("th", { class: i ? "num" : "" }, h)))),
+    el("tbody", {}, rows.map(row => el("tr", { style: "cursor:default" }, row.map((v, i) => el("td", { class: i ? "num" : "" }, v)))))) : el("div", { class: "empty" }, "Nothing in this range."));
+  this.out.replaceChildren(
+    el("div", { class: "stats" }, stat(r.orders, "Orders"), stat(money(r.total), "Sales"), stat(r.orders ? money(r.total / r.orders) : "—", "Average order"),
+      stat(r.buyers.known ? Math.round(100 * r.buyers.repeat / r.buyers.known) + "%" : "—", "Buyers who ordered before"), stat((r.fulfil.delivery || 0) + " / " + (r.fulfil.pickup || 0), "Delivery / pickup"),
+      stat((r.couriers.burq || 0) + " / " + (r.couriers.own || 0), "Burq / own driver")),
+    el("div", { class: "card" }, el("h2", {}, "Sales by day (the day the order was placed)"),
+      el("div", { class: "bars" }, keys.map(k => el("div", { title: `${fmtDate(k)}: ${money(Object.values(days[k]).reduce((a, b) => a + b, 0))}` }, Object.keys(CH).map(c => days[k][c] ? el("i", { style: `height:${150 * days[k][c] / max}px;background:${CH_COLOR[c]}` }) : null)))),
+      el("div", { class: "lg" }, Object.entries(CH).map(([c, l]) => el("span", {}, el("i", { style: "background:" + CH_COLOR[c] }), l)), keys.length ? el("span", {}, fmtDate(keys[0]) + " to " + fmtDate(keys[keys.length - 1])) : "")),
+    el("div", { class: "grid2" }, table("By channel", ["Channel", "Orders", "Sales"], r.channels.map(x => [CH[x.channel], x.n, money(x.total)])),
+      table("Best sellers", ["Arrangement", "Orders", "Sales"], r.top.map(x => [x.name, x.n, money(x.total)])),
+      table("Where deliveries go", ["ZIP", "Deliveries"], r.zips.map(x => [x.zip + " " + (x.city || ""), x.n]))));
+} };
+
+// ------------------------------------------------------------------------------------------ Team + devices (owner)
+function modal(title, ...kids) { const m = el("div", { class: "modal", onclick: e => e.target === m && m.remove() }, el("div", {}, el("h2", {}, title), kids)); document.body.append(m); return m; }
+function qrCanvas(text) {
+  const q = qrcode(0, "M"); q.addData(text); q.make();
+  const n = q.getModuleCount(), c = el("canvas", { class: "qr", width: n + 8, height: n + 8, role: "img", "aria-label": "QR code of the link" }), g = c.getContext("2d");
+  g.fillStyle = "#fff"; g.fillRect(0, 0, n + 8, n + 8); g.fillStyle = "#000";
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) g.fillRect(x + 4, y + 4, 1, 1);
+  return c;
+}
+function showLink(name, role, secret) {
+  const links = [role !== "driver" && ["Dashboard", PUBLIC.dash + "#k=" + secret], role !== "florist" && ["Driver page (phone)", PUBLIC.driver + "#k=" + secret]].filter(Boolean);
+  modal(`${name}'s personal link`, el("p", { class: "sub" }, "This is shown once. Let them scan the code with their phone camera, or send them the link privately. The first device they open it on is approved by itself (within 14 days); any other device will wait for your OK here."),
+    links.map(([label, url]) => [el("b", {}, label), qrCanvas(url), el("div", { class: "acts" }, B("Copy link", () => copyText(url, "Link"), "s")) ]),
+    el("div", { class: "acts" }, B("Done", e => e.target.closest(".modal").remove(), "p")));
+}
+async function teamDo(action, arg, ok) {
+  try { team = await call("dash_team_do", { p_action: action, p_arg: arg }); await refresh(); ok && ok(); show(); } catch (e) { toast(e.message, true); }
+}
+function addPerson() {
+  const name = el("input", { class: "in", placeholder: "First name", maxlength: 40 }), role = el("select", { class: "in" }, [["driver", "Driver: the driver page on their phone"], ["florist", "Staff: the dashboard, no team or reports"], ["owner", "Owner: everything"]].map(([v, t]) => el("option", { value: v }, t)));
+  const m = modal("Add a person", el("label", { class: "f" }, "Name", name), el("label", { class: "f" }, "What they can use", role),
+    el("div", { class: "acts" }, B("Make their link", async () => { const n = name.value.trim(); if (!n) return name.focus(); const secret = randomSecret(24);
+      await teamDo("add", { name: n, role: role.value, key_hash: await sha256hex(secret) }, () => { m.remove(); showLink(n, role.value, secret); }); }, "p"), B("Cancel", () => m.remove(), "q")));
+  name.focus();
+}
+views.team = { title: "Team", owner: true, mount(box) {
+  this.out = el("div", { class: "grid2" });
+  box.append(el("div", { class: "row" }, el("h1", { class: "grow", style: "font-family:var(--display);font-weight:500;font-size:1.55rem;color:var(--green)" }, "Team and devices"), B("Add a person", addPerson, "p")),
+    el("p", { class: "sub" }, "Each person has their own link, and it only works on devices you have approved. Switch a person off and their link stops working at once, everywhere."), this.out);
+  call("dash_team").then(t => { team = t; this.update(); }).catch(e => toast(e.message, true));
+}, update() {
+  if (!team) return this.out.replaceChildren(el("div", { class: "center" }, "Loading…"));
+  const roleName = { owner: "Owner", florist: "Staff", driver: "Driver" };
+  this.out.replaceChildren(...team.map(p => el("div", { class: "card", style: p.active ? "" : "opacity:.6" },
+    el("div", { class: "row" }, el("b", { class: "grow", style: "font-size:1.05rem" }, p.name), el("span", { class: "tag" + (p.role === "owner" ? " w" : "") }, roleName[p.role]), !p.active && el("span", { class: "tag b" }, "Switched off")),
+    el("small", { class: "sub" }, "Last active " + ago(p.last_seen) + (p.today ? ` · ${p.today} deliveries today` : "") + (p.pos ? ` · last seen on the road ${ago(p.pos.at)}` : "")),
+    p.devices.length ? p.devices.map(d => el("div", { class: "row", style: "border-top:1px solid var(--line);padding-top:7px" },
+      el("span", { class: "grow" }, d.label || "Device", el("small", { class: "sub", style: "display:block" }, `added ${fmtDate(d.created_at)} · used ${ago(d.last_seen)}` + (d.ip ? ` · ${d.ip}` : ""))),
+      el("span", { class: "tag " + (d.status === "approved" ? "" : d.status === "pending" ? "w" : "b") }, d.status === "pending" ? "Waiting" : d.status),
+      d.status !== "approved" && B("Approve", () => teamDo("device", { id: d.id, status: "approved" }), "s p"), d.status !== "blocked" && B("Block", () => teamDo("device", { id: d.id, status: "blocked" }), "s d"),
+      B("Remove", () => confirm("Remove this device? It will have to ask again.") && teamDo("device", { id: d.id, status: "remove" }), "s q"))) : el("small", { class: "sub" }, "No device has opened this link yet."),
+    p.id !== home.me.id && el("div", { class: "acts", style: "margin-top:8px" },
+      B(p.active ? "Switch off" : "Switch on", () => (!p.active || confirm(`Switch ${p.name} off? Their link stops working at once.`)) && teamDo("active", { id: p.id, active: !p.active }), "s " + (p.active ? "d" : "")),
+      B("New link", async () => { if (!confirm(`Make a new link for ${p.name}? The old link and all their devices stop working.`)) return; const s = randomSecret(24);
+        await teamDo("relink", { id: p.id, key_hash: await sha256hex(s) }, () => showLink(p.name, p.role, s)); }, "s q")))));
+} };
+
+// ------------------------------------------------------------------------------------------ Activity (owner)
+const A = { staff: "", action: "", views: false, rows: [] };
+async function loadActivity(more) {
+  try { const r = await call("dash_activity", { p_q: { staff: A.staff, action: A.action, views: A.views, limit: 100, offset: more ? A.rows.length : 0 } }); A.rows = more ? A.rows.concat(r) : r; A.more = r.length === 100; } catch (e) { toast(e.message, true); }
+  if (route.view === "activity") views.activity.update();
+}
+views.activity = { title: "Activity", owner: true, mount(box) {
+  this.ctl = el("div", { class: "row" }); this.out = el("div");
+  box.append(el("h1", {}, "Activity log"), el("p", { class: "sub" }, "Every sign-in, tap, upload and change, with who did it, on which device and from which internet address. Nothing here can be edited or deleted."), this.ctl, this.out);
+  (team ? Promise.resolve(team) : call("dash_team")).then(t => { team = t; this.controls(); }); loadActivity();
+}, controls() {
+  this.ctl.replaceChildren(select([["", "Everyone"], ...(team || []).map(p => [p.id, p.name])], A.staff, v => { A.staff = v; loadActivity(); }, "Person"),
+    select([["", "Everything"], ["order.", "Order changes"], ["driver.", "Driver actions"], ["media.", "Photos and videos"], ["team.", "Team changes"], ["device.", "Sign-ins and devices"], ["burq.", "Burq"], ["orders.", "Searches and exports"]], A.action, v => { A.action = v; loadActivity(); }, "Kind"),
+    el("label", { class: "row" }, el("input", { type: "checkbox", checked: A.views, onchange: e => { A.views = e.target.checked; loadActivity(); } }), "Also show who opened which order or customer"));
+}, update() {
+  this.out.replaceChildren(!A.rows.length ? el("div", { class: "card empty" }, "Nothing yet.") : el("div", { class: "wrap" }, el("table", { class: "tbl" }, el("thead", {}, el("tr", {}, ["When", "Who", "What", "Order", "Device"].map(h => el("th", {}, h)))),
+    el("tbody", {}, A.rows.map(a => el("tr", { style: a.order_id ? "" : "cursor:default", onclick: () => a.order_id && openOrder(a.order_id) }, el("td", {}, fmtStamp(a.at)), el("td", {}, a.actor || "—"),
+      el("td", {}, ACT[a.action] || a.action, el("small", {}, [a.detail.q && `“${a.detail.q}”`, a.detail.text, a.detail.label, a.detail.kind, a.detail.name, a.detail.status, a.detail.fee && money(a.detail.fee), a.detail.error].filter(Boolean).join(" · "))),
+      el("td", {}, a.order || ""), el("td", {}, a.device || "", el("small", {}, a.ip || ""))))))),
+    A.more && el("div", { class: "row", style: "margin-top:10px" }, B("Show more", () => loadActivity(true), "q")));
+} };
+
+// ------------------------------------------------------------------------------------------ system status
+function systemBox() {
+  const h = health(), b = home.beats, line = (name, k, extra) => el("div", { class: "row" }, el("span", { class: "grow" }, name), el("span", { class: "sub" }, b[k] ? ago(b[k].at) + (extra || "") : "never"));
+  modal("System status", el("p", { class: "sub" }, "The shop PC feeds this dashboard. If it is off or offline, new orders stop arriving here until it is back."),
+    line("Orders from the website and Hana (checked every minute)", "orders", b.orders ? ` · ${b.orders.info.web} web, ${b.orders.info.hana} Hana in view` : ""),
+    line("Hana export (every 3 minutes, 7am to 9pm)", "hana", b.hana && b.hana.info.ok === false ? " · FAILED" : ""),
+    line("Burq couriers (every minute, 7am to 9pm)", "burq", b.burq && b.burq.info.mode ? ` · booking mode: ${b.burq.info.mode}` : ""),
+    line("Video compression and the OneDrive copy", "media", b.media && b.media.info.waiting ? ` · ${b.media.info.waiting} waiting` : ""),
+    el("div", { class: "row" }, el("span", { class: "grow" }, "Customer messages"), el("span", { class: "sub" }, home.mode === "live" ? "LIVE" : "record-only (nothing is sent)")),
+    el("div", { class: "row" }, el("span", { class: "grow" }, "Photos and videos stored online"), el("span", { class: "sub" }, (home.storage / 1048576).toFixed(1) + " MB of 1,000 MB")),
+    el("div", { class: "row" }, el("span", { class: "grow" }, "This device"), el("span", { class: "sub" }, deviceLabel())),
+    el("div", { class: "acts" }, B("Close", e => e.target.closest(".modal").remove(), "p")));
+}
+start();
