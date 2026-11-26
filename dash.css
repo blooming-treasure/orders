@@ -51,6 +51,8 @@ button.pill{cursor:pointer}
 .chip[aria-pressed=true]{background:var(--green);color:#fff;border-color:var(--green)}
 .in,select.in,textarea.in{padding:8px 11px;border:1px solid var(--line);border-radius:10px;background:var(--white);max-width:100%}
 textarea.in{width:100%;min-height:64px;resize:vertical}
+.in.day{padding:4px 10px;border-radius:999px;font-size:.86rem;margin-left:4px}
+.in.day.on{border-color:var(--green);box-shadow:0 0 0 1px var(--green)}
 label.f{display:flex;flex-direction:column;gap:3px;font-size:.78rem;color:var(--mute);font-weight:600}
 
 /* tags + status */

@@ -53,6 +53,7 @@ async function refresh() {
   if (fresh.length) { toast(fresh.length === 1 ? `New ${CH[fresh[0].channel].toLowerCase()} order: ${fresh[0].arrangement || fresh[0].order}` : `${fresh.length} new orders`);
     if (document.visibilityState !== "visible") document.title = `(${fresh.length}) New order · Blooming Treasure`; }
   seen = new Set(home.orders.map(o => o.id));
+  if (isDate(T.day) && route.view === "today") loadDay();      // a picked day's finished orders are not in the feed
 }
 async function act(o, action, arg = {}, quiet) {
   if (busy) return; busy = true; show();
@@ -159,7 +160,7 @@ function card(o, slim) {
   return el("div", { class: "tk" + (bad ? " bad" : ""), role: "button", tabindex: 0, onclick: () => openOrder(o.id), onkeydown: e => e.key === "Enter" && openOrder(o.id) },
     el("div", { class: "tags" }, chTag(o), o.fulfil === "pickup" && el("span", { class: "tag pk" }, "Pickup"), o.tone === "quiet" && el("span", { class: "tag q" }, "Sympathy"),
       (o.problem || o.issue) && el("span", { class: "tag b" }, o.problem === "delayed" ? "Running late" : "Could not deliver"), notOut(o) && el("span", { class: "tag b" }, "Not out yet"), o.due_date && o.due_date < home.today && open_(o) && el("span", { class: "tag w" }, "Overdue"),
-      el("span", { class: "when" }, [T.day === "today" && o.due_date === home.today ? "" : dayLabel(o.due_date), o.due_window].filter(Boolean).join(" · "))),
+      el("span", { class: "when" }, [(T.day === "today" && o.due_date === home.today) || isDate(T.day) ? "" : dayLabel(o.due_date), o.due_window].filter(Boolean).join(" · "))),
     el("b", {}, o.arrangement || "Order"),
     el("small", {}, [who(o) && "For " + who(o), [o.city, o.zip].filter(Boolean).join(" ")].filter(Boolean).join(" · ")),
     el("small", {}, [o.order, o.buyer && "from " + o.buyer, cardNote(o), o.media ? o.media + " file" + (o.media > 1 ? "s" : "") : ""].filter(Boolean).join(" · ")),
@@ -169,19 +170,45 @@ function card(o, slim) {
 }
 
 // ------------------------------------------------------------------------------------------ Today
-const T = { day: "today", ch: "", ful: "" };
+// T.day = "today" | "tomorrow" | "later" | a picked day ("2026-12-05"). A picked day also shows its finished orders,
+// which the 15-second feed does not carry, so those are fetched for that one day (T.rows) and re-read with every refresh.
+const T = { day: "today", ch: "", ful: "", rows: [], got: "" };
+const isDate = v => /^\d{4}-\d\d-\d\d$/.test(v);
+async function loadDay() {
+  const d = T.day; if (!isDate(d)) return;
+  try { const r = await call("dash_orders", { p_q: { by: "due", from: d, to: d, limit: 200 } }); if (T.day !== d) return; T.rows = r.rows; T.got = d; }
+  catch (e) { toast(e.message, true); }
+  if (route.view === "today") views.today.update();
+}
+function pickDay(v) {
+  const t = home.today; T.day = !v || v === t ? "today" : v === addDays(t, 1) ? "tomorrow" : v;
+  if (isDate(T.day)) { T.got = ""; loadDay(); }
+  show();
+}
 const views = {};
 views.today = { title: "Today", mount(box) {
-  this.stats = el("div", { class: "stats" }); this.attn = el("div", { class: "attn" }); this.ctl = el("div", { class: "row" }); this.board = el("div", { class: "cols" });
-  box.append(el("h1", {}, new Date(home.today + "T12:00:00").toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })), this.stats, this.attn, this.ctl, this.board);
+  this.h1 = el("h1", {}); this.stats = el("div", { class: "stats" }); this.attn = el("div", { class: "attn" }); this.board = el("div", { class: "cols" });
+  this.days = el("div", { class: "chips" }); this.filters = el("div", { class: "row" });
+  this.pick = el("input", { class: "in day", type: "date", "aria-label": "Pick any day", title: "Pick any day", onchange: e => pickDay(e.target.value) });   // made once: a redraw must not close an open calendar
+  this.ctl = el("div", { class: "row" }, this.days, el("label", { class: "sub" }, "Any day ", this.pick), el("div", { class: "grow" }), this.filters);
+  box.append(this.h1, this.stats, this.attn, this.ctl, this.board);
 }, update() {
-  const t = home.today, all = home.orders, live = all.filter(open_), due = o => !o.due_date || o.due_date <= t;
-  const inDay = o => T.day === "today" ? due(o) : T.day === "tomorrow" ? o.due_date === addDays(t, 1) : o.due_date > addDays(t, 1);
-  const n = st => live.filter(o => o.status === st && due(o)).length, done = all.filter(o => o.status === "delivered");
+  const t = home.today, picked = isDate(T.day) ? T.day : "", here = new Set(home.orders.map(o => o.id));
+  const all = !picked ? home.orders : [...home.orders.filter(o => o.due_date === picked), ...(T.got === picked ? T.rows.filter(o => !here.has(o.id) && o.status !== "cancelled") : [])];
+  const live = all.filter(open_), due = o => !o.due_date || o.due_date <= t;
+  const inDay = o => picked ? true : T.day === "today" ? due(o) : T.day === "tomorrow" ? o.due_date === addDays(t, 1) : o.due_date > addDays(t, 1);
+  const n = st => live.filter(o => o.status === st && inDay(o)).length, done = all.filter(o => o.status === "delivered" && (T.day === "today" || picked));
   const stat = (v, label, hot) => el("div", { class: "stat" + (hot ? " hot" : "") }, el("b", {}, v), el("span", {}, label));
   const sales = home.sales ? Object.values(home.sales).reduce((a, b) => a + Number(b || 0), 0) : null;
-  this.stats.replaceChildren(stat(n("received"), "To make"), stat(n("preparing"), "Being made"), stat(n("ready"), "Ready"), stat(n("out"), "On its way"), stat(done.length, "Done today"),
-    stat(live.filter(o => o.due_date === addDays(t, 1)).length, "For tomorrow"), sales != null && stat(money(sales), "Sold today"));
+  const long = iso => new Date(iso + "T12:00:00").toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", ...(iso.slice(0, 4) !== t.slice(0, 4) && { year: "numeric" }) });
+  this.h1.textContent = picked ? long(picked) + (picked === addDays(t, -1) ? " (yesterday)" : "") : T.day === "tomorrow" ? "Tomorrow · " + long(addDays(t, 1)) : T.day === "later" ? "After tomorrow" : long(t);
+  if (document.activeElement !== this.pick) this.pick.value = picked;
+  this.pick.classList.toggle("on", !!picked);
+  this.stats.replaceChildren(stat(n("received"), "To make"), stat(n("preparing"), "Being made"), stat(n("ready"), "Ready"), stat(n("out"), "On its way"),
+    ...(T.day === "today" ? [stat(done.length, "Done today"), stat(live.filter(o => o.due_date === addDays(t, 1)).length, "For tomorrow"), sales != null && stat(money(sales), "Sold today")]
+      : [(picked || T.day === "tomorrow") && stat(done.length, "Done"), stat(live.filter(inDay).length + done.length, picked && T.got !== picked ? "Orders (loading…)" : "Orders in all")]).filter(Boolean));
+  this.rest(t, all, home.orders.filter(open_), inDay, picked, due);       // the warnings and chip counts always look at everything open
+}, rest(t, all, live, inDay, picked, due) {
   const stuck = live.filter(notOut), late = live.filter(o => o.due_date && o.due_date < t), trouble = live.filter(o => o.problem || o.issue), h = health(), quotes = live.filter(o => o.burq && o.burq.state === "quoted");
   const A = (text, fn, bad) => el("button", { type: "button", class: bad ? "bad" : "", onclick: fn }, text);
   this.attn.replaceChildren(...[
@@ -194,11 +221,11 @@ views.today = { title: "Today", mount(box) {
     late.length > 0 && A(`${late.length} overdue: ` + late.slice(0, 4).map(o => o.order).join(", ") + (late.length > 4 ? "…" : ""), () => { T.day = "today"; show(); }),
     ...quotes.map(o => A(`${o.order}: Burq price ${money(o.burq.quote && o.burq.quote.fee)} waiting for your OK`, () => openOrder(o.id)))].filter(Boolean));
   const cnt = id => live.filter(o => id === "today" ? due(o) : id === "tomorrow" ? o.due_date === addDays(t, 1) : o.due_date > addDays(t, 1)).length;
-  this.ctl.replaceChildren(chipRow([["today", `Today (${cnt("today")})`], ["tomorrow", `Tomorrow (${cnt("tomorrow")})`], ["later", `Later (${cnt("later")})`]], () => T.day, v => T.day = v),
-    el("div", { class: "grow" }), chipRow([["", "All"], ...Object.entries(CH)], () => T.ch, v => T.ch = v), chipRow([["", "Both"], ["delivery", "Delivery"], ["pickup", "Pickup"]], () => T.ful, v => T.ful = v));
-  const list = all.filter(o => (o.status === "delivered" ? T.day === "today" : inDay(o)) && (!T.ch || o.channel === T.ch) && (!T.ful || o.fulfil === T.ful));
+  this.days.replaceChildren(...chipRow([["today", `Today (${cnt("today")})`], ["tomorrow", `Tomorrow (${cnt("tomorrow")})`], ["later", `Later (${cnt("later")})`]], () => T.day, v => T.day = v).childNodes);
+  this.filters.replaceChildren(chipRow([["", "All"], ...Object.entries(CH)], () => T.ch, v => T.ch = v), chipRow([["", "Both"], ["delivery", "Delivery"], ["pickup", "Pickup"]], () => T.ful, v => T.ful = v));
+  const list = all.filter(o => (o.status === "delivered" ? T.day === "today" || picked : inDay(o)) && (!T.ch || o.channel === T.ch) && (!T.ful || o.fulfil === T.ful));
   this.board.replaceChildren(...Object.entries(ST).slice(0, 5).map(([st, label]) => { const xs = list.filter(o => o.status === st);
-    return el("section", { class: "col" }, el("h2", {}, st === "delivered" ? "Done today" : label, el("span", {}, xs.length)), xs.length ? xs.map(o => card(o, st === "delivered")) : el("div", { class: "empty" }, "Nothing here")); }));
+    return el("section", { class: "col" }, el("h2", {}, st === "delivered" ? (T.day === "today" ? "Done today" : "Done") : label, el("span", {}, xs.length)), xs.length ? xs.map(o => card(o, st === "delivered")) : el("div", { class: "empty" }, "Nothing here")); }));
 } };
 
 // ------------------------------------------------------------------------------------------ Prep sheet (what to make, on screen only)
@@ -586,14 +613,19 @@ update() {
 } };
 
 // ------------------------------------------------------------------------------------------ Reports (owner)
-const R = { days: "30", data: null };
+const R = { range: "30", data: null };
+const R_OPTS = [["today", "Today"], ["yesterday", "Yesterday"], ["7", "Last 7 days"], ["mtd", "Month to date"], ["30", "Last 30 days"], ["60", "Last 60 days"], ["90", "Last 90 days"], ["365", "Last 12 months"]];
+const reportRange = () => { const t = home.today, r = R.range;
+  return r === "today" ? [t, t] : r === "yesterday" ? [addDays(t, -1), addDays(t, -1)] : r === "mtd" ? [t.slice(0, 8) + "01", t] : [addDays(t, 1 - Number(r)), t]; };
 const CH_COLOR = { web: "#2F5D45", phone: "#D9A441", walkin: "#8B7BB8", wire: "#5B86B8" };
 views.reports = { title: "Reports", owner: true, mount(box) {
-  this.ctl = el("div"); this.out = el("div", { class: "view", style: "padding:0" });
+  this.ctl = el("div", { class: "row" }); this.out = el("div", { class: "view", style: "padding:0" });
   box.append(el("h1", {}, "Reports"), this.ctl, this.out); this.load();
-}, async load() { R.data = null; this.update(); try { R.data = await call("dash_report", { p_from: addDays(home.today, 1 - Number(R.days)), p_to: home.today }); } catch (e) { toast(e.message, true); } this.update(); },
+}, async load() { R.data = null; this.update(); const [from, to] = reportRange();
+  try { R.data = await call("dash_report", { p_from: from, p_to: to }); } catch (e) { toast(e.message, true); } this.update(); },
 update() {
-  this.ctl.replaceChildren(chipRow([["7", "7 days"], ["30", "30 days"], ["90", "90 days"], ["365", "12 months"]], () => R.days, v => { R.days = v; this.load(); }));
+  const [from, to] = reportRange();
+  this.ctl.replaceChildren(select(R_OPTS, R.range, v => { R.range = v; this.load(); }, "Report period"), el("span", { class: "sub" }, from === to ? fmtDate(from) : fmtDate(from) + " to " + fmtDate(to)));
   const r = R.data; if (!r) return this.out.replaceChildren(el("div", { class: "center" }, "Adding it up…"));
   const days = {}; for (const x of r.days) (days[x.d] = days[x.d] || {})[x.channel] = Number(x.total);
   const keys = Object.keys(days).sort(), max = Math.max(1, ...keys.map(k => Object.values(days[k]).reduce((a, b) => a + b, 0)));
