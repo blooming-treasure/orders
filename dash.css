@@ -33,7 +33,7 @@ button.pill{cursor:pointer}
 .pill.warn{background:var(--warn-bg);color:var(--warn)}.pill.warn::before{background:#D08A4F}
 .pill.bad{background:var(--bad-bg);color:var(--bad)}.pill.bad::before{background:var(--bad)}
 .pill.note{background:var(--blush);color:#8E3350}.pill.note::before{display:none}
-.view{padding:18px 20px 60px;display:flex;flex-direction:column;gap:14px}
+.view{padding:18px 20px 60px;display:flex;flex-direction:column;gap:14px;width:100%;max-width:1900px}
 .view>h1{font-family:var(--display);font-weight:500;font-size:1.55rem;color:var(--green)}
 .sub{color:var(--mute);font-size:.86rem}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
@@ -130,6 +130,7 @@ label.f{display:flex;flex-direction:column;gap:3px;font-size:.78rem;color:var(--
 .dot{width:16px;height:16px;border-radius:50%;background:var(--peony);border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4)}
 .dot.shop{background:var(--green)}
 .dot.b{background:var(--blue)}
+.dot.stop{background:#fff;border-color:var(--green);width:13px;height:13px}
 .mlabel{background:#fff;border-radius:6px;padding:1px 6px;font-size:.72rem;font-weight:700;box-shadow:0 1px 3px rgba(0,0,0,.3);transform:translateY(-16px);white-space:nowrap}
 
 /* overlays */

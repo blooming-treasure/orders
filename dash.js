@@ -39,7 +39,14 @@ async function call(fn, body) {
   try { return await rpc(fn, body); }
   catch (e) { if (e.code === "LP403" || e.code === "42501") { home = null; gate(e.code === "LP403" ? "pending" : "gone"); } throw e; }
 }
-async function refresh() { home = await call("dash_home"); }
+let seen = null;
+async function refresh() {
+  home = await call("dash_home");
+  const fresh = seen ? home.orders.filter(o => !seen.has(o.id) && open_(o)) : [];      // orders that arrived since the last look
+  if (fresh.length) { toast(fresh.length === 1 ? `New ${CH[fresh[0].channel].toLowerCase()} order: ${fresh[0].arrangement || fresh[0].order}` : `${fresh.length} new orders`);
+    if (document.visibilityState !== "visible") document.title = `(${fresh.length}) New order · Blooming Treasure`; }
+  seen = new Set(home.orders.map(o => o.id));
+}
 async function act(o, action, arg = {}, quiet) {
   if (busy) return; busy = true; show();
   try { await call("dash_action", { p_order: o.id, p_action: action, p_arg: { nonce: nonce(), ...arg } }); await Promise.all([refresh(), route.order && loadDetail()]); quiet || toast("Saved: " + o.order); }
@@ -71,7 +78,7 @@ function shell() {
   viewBox = el("div", { class: "view" }); drawerBox = el("div");
   app.replaceChildren(
     el("nav", { class: "side", "aria-label": "Sections" }, el("div", { class: "brand" }, "Blooming Treasure", el("small", {}, "Orders")), nav, el("div", { class: "sp" }),
-      el("div", { class: "me" }, home.me.name + " · " + (home.me.role === "florist" ? "staff" : home.me.role), el("br"), el("button", { type: "button", onclick: () => confirm("Sign out on this device?") && signOut() }, "Sign out"))),
+      el("div", { class: "me" }, home.me.name + " · " + (home.me.role === "florist" ? "staff" : home.me.role), el("br"), el("button", { type: "button", onclick: async () => await ask("Sign out on this device?", "Sign out") && signOut() }, "Sign out"))),
     el("main", {}, el("div", { class: "top" }, el("div", { class: "find" }, icon("search", 16), find), el("div", { class: "grow" }), el("span", { id: "mode" }), el("button", { class: "pill", id: "health", type: "button", onclick: systemBox })), viewBox),
     drawerBox);
 }
@@ -110,9 +117,10 @@ async function start() {
   const s = await hello();
   if (s !== "approved") return gate(s);
   try { await refresh(); } catch (e) { return home || gate("offline"); }
-  shell(); show();
+  mounted = ""; shell(); show();
 }
-addEventListener("hashchange", () => { if (home) { if (!location.hash.includes("/o/")) detail = null; if (!location.hash.includes("/c/")) cust = null; show(); } });
+addEventListener("hashchange", () => { if (/^#(k=|[\w-]{20,}$)/.test(location.hash)) return start();   // a personal link opened in a tab that is already open
+  if (home) { if (!location.hash.includes("/o/")) detail = null; if (!location.hash.includes("/c/")) cust = null; show(); } });
 addEventListener("keydown", e => {
   if (e.key === "Escape") { const m = document.querySelector(".lightbox,.modal"); if (m) m.remove(); else if (route.order || route.customer) closeDrawer(); }
   if (e.key === "/" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); document.getElementById("find").focus(); }
@@ -124,8 +132,9 @@ async function tick() {
   if (!typing()) show();
 }
 setInterval(tick, 15000);
-setInterval(() => { const b = detail && detail.burq; if (b && ["quote_wanted", "book_wanted"].includes(b.state)) tick(); }, 2500);
-document.addEventListener("visibilitychange", tick);
+const waiting = o => o && o.burq && ["quote_wanted", "book_wanted"].includes(o.burq.state);
+setInterval(() => { if (home && (waiting(detail) || home.orders.some(waiting))) tick(); }, 2500);     // a Burq price or booking is on its way: look often
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") document.title = "Orders · Blooming Treasure"; tick(); });
 
 // ------------------------------------------------------------------------------------------ cards
 function card(o, slim) {
@@ -281,7 +290,7 @@ const canPlan = o => o.fulfil === "delivery" && ["received", "preparing", "ready
 views.deliveries = { title: "Deliveries", mount(box) {
   this.ctl = el("div", { class: "row" }); this.map = el("div", { class: "map" }); this.out = el("div", { class: "view", style: "padding:0" });
   box.append(el("h1", {}, "Deliveries"), this.ctl, el("div", { class: "grid2" }, this.out, el("div", { class: "card" }, el("h2", {}, "Where everyone is right now"), this.map,
-    el("p", { class: "sub" }, "Shop drivers show while their driver page is open on a delivery. Burq couriers show once they have the flowers."))));
+    el("p", { class: "sub" }, "Pink = a shop driver (while the driver page is open on a delivery). Blue = a Burq courier with the flowers. White = a stop still to do (website orders only: Hana orders have no map position)."))));
 }, update() {
   const t = home.today, day = D.day === "today" ? t : addDays(t, 1);
   const xs = home.orders.filter(o => o.fulfil === "delivery" && o.status !== "cancelled" && (D.day === "today" ? (o.status === "delivered" || !o.due_date || o.due_date <= t) : o.due_date === day));
@@ -296,7 +305,8 @@ views.deliveries = { title: "Deliveries", mount(box) {
   const live = xs.filter(open_), none = live.filter(o => !o.delivery), mine = id => live.filter(o => o.delivery && o.delivery.provider === "own" && o.delivery.driver_id === id);
   this.out.replaceChildren(...[group("Needs a driver or a courier", none), ...home.drivers.map(d => group(d.name, mine(d.id))), group("Burq couriers", live.filter(o => o.delivery && o.delivery.provider === "burq")),
     group("Delivered", xs.filter(o => o.status === "delivered"))].filter(Boolean), xs.length ? null : el("div", { class: "card empty" }, "No deliveries for this day yet."));
-  drawMap(this.map, livePoints());
+  // Website orders come with map coordinates (Shopify finds them); Hana orders do not, so only some stops can be pinned.
+  drawMap(this.map, [...livePoints(), ...live.filter(o => o.recipient && o.recipient.lat).map(o => ({ lat: o.recipient.lat, lng: o.recipient.lng, label: (who(o) || o.order).split(" ")[0], cls: "stop" }))]);
 } };
 
 // "Burq it": ask the shop PC for Burq's price, show it, book on one confirm. Nothing is booked without that confirm.
@@ -309,8 +319,8 @@ function burqLine(o, compact) {
   if (b.state === "book_wanted") return el("small", {}, "Booking the courier…");
   if (b.state === "booked") return el("small", {}, "Burq courier booked.");
   const q = b.quote || {};
-  return el("span", { class: "acts" }, test, el("b", {}, "Burq: " + money(q.fee)), q.dropoff_eta && el("small", {}, "there by about " + fmtTime(q.dropoff_eta)),
-    B("Confirm booking", () => confirm(`Book a Burq courier for ${o.order} at ${money(q.fee)}?` + (b.test ? "\n\nTEST MODE: no courier is booked, nothing is charged." : "\n\nThis books a real courier and Burq will charge the shop.")) && act(o, "burq_book", { job: b.id }, true), "p s"),
+  return el("span", { class: "acts" }, test, el("b", {}, "Burq: " + money(q.fee)), q.provider && el("small", {}, "with " + q.provider), q.dropoff_eta && el("small", {}, "there by about " + fmtTime(q.dropoff_eta)),
+    B("Confirm booking", async () => await ask(`Book a Burq courier for ${o.order} at ${money(q.fee)}?` + (b.test ? "\n\nTEST MODE: no courier is booked, nothing is charged." : "\n\nThis books a real courier and Burq will charge the shop."), "Book it") && act(o, "burq_book", { job: b.id }, true), "p s"),
     B("Cancel", () => act(o, "burq_cancel", {}, true), "q s"));
 }
 
@@ -356,9 +366,9 @@ function drawer() {
       o.fulfil === "pickup" && o.instructions && sec("Instructions", el("div", { class: "quote" }, o.instructions)),
       o.fulfil === "delivery" && o.status !== "cancelled" && sec("Delivery",
         d && kv([[d.provider === "burq" ? "Burq courier" : "Shop driver", d.driver || "not assigned yet"], ["Vehicle", d.vehicle], ["Status", (d.status || "").replace(/_/g, " ")], ["Arriving about", o.status === "out" ? fmtTime(d.eta) : ""],
-          d.tracking_url && ["Burq tracking", el("a", { href: d.tracking_url, target: "_blank", rel: "noopener noreferrer" }, "open")]]),
+          safeUrl(d.tracking_url) && ["Burq tracking", el("a", { href: d.tracking_url, target: "_blank", rel: "noopener noreferrer" }, "open")]]),
         canPlan(o) && el("div", { class: "acts" }, driverPick(o)), canPlan(o) && burqLine(o), mapNode,
-        o.deliveries.filter(y => y.proof_url).map(y => el("a", { class: "btn s q", href: y.proof_url, target: "_blank", rel: "noopener noreferrer" }, "Burq's delivery photo"))),
+        o.deliveries.filter(y => safeUrl(y.proof_url)).map(y => el("a", { class: "btn s q", href: y.proof_url, target: "_blank", rel: "noopener noreferrer" }, "Burq's delivery photo"))),
       x.card && sec(["Card message ", B("Copy", () => copyText(x.card, "Card message"), "s q")], el("div", { class: "quote" }, x.card)),
       sec("Photos and videos", o.media_list.length ? el("div", { class: "tiles" }, o.media_list.map(mediaTile)) : el("small", { class: "sub" }, "Nothing added yet."), drawer.bar,
         el("div", { class: "acts" }, B([icon("camera", 15), " Arrangement photo"], () => upload("bloom"), "s", { title: "The buyer sees this on the tracking page, and it marks the order ready." }),
@@ -372,7 +382,8 @@ function drawer() {
         el("div", { class: "acts" }, c.phones.map(p => el("a", { class: "btn s q", href: "tel:" + p }, icon("phone", 15), " " + phoneNice(p))), c.emails.map(e => el("a", { class: "btn s q", href: "mailto:" + e }, e))), texts]
         : el("small", {}, x.buyer || "No buyer details", x.wire_no ? " · wire order " + x.wire_no : "", o.channel === "walkin" ? " (walk-in sales have no customer record)" : "")),
       o.channel !== "walkin" && o.channel !== "wire" && sec("Customer's tracking page", el("div", { class: "acts" }, B("Copy link", () => copyText(TRACK + o.token, "Tracking link"), "s q"),
-        el("a", { class: "btn s q", href: TRACK + o.token, target: "_blank", rel: "noopener noreferrer" }, "Open")),
+        el("a", { class: "btn s q", href: TRACK + o.token, target: "_blank", rel: "noopener noreferrer" }, "Open"),
+        o.source === "shopify" && /^\d+$/.test(o.ref || "") && el("a", { class: "btn s q", href: "https://admin.shopify.com/store/bloomingtreasure/orders/" + o.ref, target: "_blank", rel: "noopener noreferrer" }, "Open in Shopify")),
         o.messages.length ? el("ul", { class: "tl" }, o.messages.map(g => el("li", {}, el("time", {}, fmtStamp(g.sent_at || g.send_after)), el("span", {}, MSG[g.template] || g.template, " · ", MSG_STATE[g.state] || g.state, g.channel ? " by " + g.channel : "")))) : null),
       sec("Notes and history", drawer.note, el("div", { class: "acts" }, B("Add note", () => drawer.note.value.trim() && act(o, "note", { text: drawer.note.value.trim() }).then(() => { drawer.note.value = ""; }), "s")),
         el("ul", { class: "tl" }, o.events.slice().reverse().map(e => el("li", {}, el("time", {}, fmtStamp(e.at)), el("span", {}, el("b", {}, EV[e.type] || e.type), e.note ? ": " + e.note : "", el("small", { class: "sub" }, " · " + [e.by, SRC[e.source] || e.source].filter(Boolean).join(", "))))))),
@@ -467,6 +478,11 @@ update() {
 } };
 
 // ------------------------------------------------------------------------------------------ Team + devices (owner)
+// One in-page question with a clear yes and a way back (before anything that books, removes or signs out).
+function ask(text, yes) {
+  return new Promise(ok => { const m = modal("Please confirm", el("p", { style: "white-space:pre-line;margin:0" }, text),
+    el("div", { class: "acts" }, B(yes, () => { m.remove(); ok(true); }, "p"), B("No, go back", () => { m.remove(); ok(false); }, "q"))); });
+}
 function modal(title, ...kids) { const m = el("div", { class: "modal", onclick: e => e.target === m && m.remove() }, el("div", {}, el("h2", {}, title), kids)); document.body.append(m); return m; }
 function qrCanvas(text) {
   const q = qrcode(0, "M"); q.addData(text); q.make();
@@ -506,10 +522,10 @@ views.team = { title: "Team", owner: true, mount(box) {
       el("span", { class: "grow" }, d.label || "Device", el("small", { class: "sub", style: "display:block" }, `added ${fmtDate(d.created_at)} · used ${ago(d.last_seen)}` + (d.ip ? ` · ${d.ip}` : ""))),
       el("span", { class: "tag " + (d.status === "approved" ? "" : d.status === "pending" ? "w" : "b") }, d.status === "pending" ? "Waiting" : d.status),
       d.status !== "approved" && B("Approve", () => teamDo("device", { id: d.id, status: "approved" }), "s p"), d.status !== "blocked" && B("Block", () => teamDo("device", { id: d.id, status: "blocked" }), "s d"),
-      B("Remove", () => confirm("Remove this device? It will have to ask again.") && teamDo("device", { id: d.id, status: "remove" }), "s q"))) : el("small", { class: "sub" }, "No device has opened this link yet."),
+      B("Remove", async () => await ask("Remove this device? It will have to ask again.", "Remove") && teamDo("device", { id: d.id, status: "remove" }), "s q"))) : el("small", { class: "sub" }, "No device has opened this link yet."),
     p.id !== home.me.id && el("div", { class: "acts", style: "margin-top:8px" },
-      B(p.active ? "Switch off" : "Switch on", () => (!p.active || confirm(`Switch ${p.name} off? Their link stops working at once.`)) && teamDo("active", { id: p.id, active: !p.active }), "s " + (p.active ? "d" : "")),
-      B("New link", async () => { if (!confirm(`Make a new link for ${p.name}? The old link and all their devices stop working.`)) return; const s = randomSecret(24);
+      B(p.active ? "Switch off" : "Switch on", async () => (!p.active || await ask(`Switch ${p.name} off? Their link stops working at once.`, "Switch off")) && teamDo("active", { id: p.id, active: !p.active }), "s " + (p.active ? "d" : "")),
+      B("New link", async () => { if (!await ask(`Make a new link for ${p.name}? The old link and all their devices stop working.`, "Make a new link")) return; const s = randomSecret(24);
         await teamDo("relink", { id: p.id, key_hash: await sha256hex(s) }, () => showLink(p.name, p.role, s)); }, "s q")))));
 } };
 
