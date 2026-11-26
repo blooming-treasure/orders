@@ -34,9 +34,25 @@ const dayLabel = iso => !iso ? "No date" : iso === home.today ? "Today" : iso ==
 const chTag = o => el("span", { class: "tag " + o.channel }, CH[o.channel] || o.channel);
 const stPill = o => el("span", { class: "st " + o.status }, o.fulfil === "pickup" && o.status === "delivered" ? "Collected" : o.fulfil === "pickup" && o.status === "ready" ? "Ready for pickup" : ST[o.status]);
 const who = o => o.recipient && o.recipient.name || o.for || "";
-const LATE_HOUR = 14, CARD_STUDIO = "http://localhost:5070/";      // late alarm: a delivery for today still in the shop at 2pm (shop time)
+const LATE_HOUR = 14;      // late alarm: a delivery for today still in the shop at 2pm (shop time)
 const shopHour = () => Number(new Date(home.now).toLocaleString("en-US", { timeZone: "America/New_York", hour: "numeric", hour12: false })) % 24;
 const notOut = o => o.fulfil === "delivery" && o.due_date === home.today && ["received", "preparing", "ready"].includes(o.status) && shopHour() >= LATE_HOUR;
+// Card Studio (pen plotter) and Ribbon Studio (banner printer) are apps on the shop PC. From the shop PC's own copy of
+// this page the local server starts them, hands over the order and brings their window forward (loop/board_server.py);
+// anywhere else the best we can do is the app's local address, which only answers on the shop PC while the app is open.
+const STUDIOS = { card: ["Card Studio", "http://localhost:5070/"], ribbon: ["Ribbon Studio", "http://localhost:5075/"] };
+const ON_SHOP_PC = ["localhost", "127.0.0.1"].includes(location.hostname);
+async function openStudio(app, find) {
+  const [name, url] = STUDIOS[app], link = url + (find ? "#find=" + encodeURIComponent(find) : "");
+  if (!ON_SHOP_PC) { toast(name + " runs on the shop PC. Open the Orders tool there."); return; }
+  toast("Opening " + name + "…");
+  try {
+    const r = await fetch("/api/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ app, find: find || "" }) }), j = await r.json();
+    if (!j.ok) return toast(j.why || name + " could not be opened.", true);
+    toast(!find ? name + " is open." : j.handed ? `${name} is open on order ${find}.` : `${name} is open. Close and reopen it once, then it will jump to the order by itself.`);
+  } catch (e) { window.open(link, "_blank", "noopener"); }      // an old local server without the launcher: plain link
+}
+const bannerNote = o => !o.banner ? "" : o.banner.printed ? "banner printed ✓" : "banner not printed";
 const cardNote = o => !o.card ? "" : o.card_written ? "card written ✓" : "card not written";
 
 // ------------------------------------------------------------------------------------------ data + actions
@@ -94,7 +110,8 @@ function shell() {
   viewBox = el("div", { class: "view" }); drawerBox = el("div");
   app.replaceChildren(
     el("nav", { class: "side", "aria-label": "Sections" }, el("div", { class: "brand" }, "Blooming Treasure", el("small", {}, "Orders")), nav,
-      el("a", { class: "nav", href: CARD_STUDIO, target: "_blank", rel: "noopener noreferrer", title: "Opens the card writer. Works on the shop PC while Card Studio is open." }, icon("card", 20), el("span", {}, "Card Studio")), el("div", { class: "sp" }),
+      el("button", { class: "nav", type: "button", title: "Opens the card writer (pen plotter) on the shop PC.", onclick: () => openStudio("card") }, icon("card", 20), el("span", {}, "Card Studio")),
+      el("button", { class: "nav", type: "button", title: "Opens the banner ribbon printer app on the shop PC.", onclick: () => openStudio("ribbon") }, icon("ribbon", 20), el("span", {}, "Ribbon Studio")), el("div", { class: "sp" }),
       el("div", { class: "me" }, home.me.name + " · " + (home.me.role === "florist" ? "staff" : home.me.role), el("br"), el("button", { type: "button", onclick: async () => await ask("Sign out on this device?", "Sign out") && signOut() }, "Sign out"))),
     el("main", {}, el("div", { class: "top" }, el("div", { class: "find" }, icon("search", 16), find), el("div", { class: "grow" }), el("span", { id: "mode" }), el("button", { class: "pill", id: "health", type: "button", onclick: systemBox })), viewBox),
     drawerBox);
@@ -158,12 +175,12 @@ function card(o, slim) {
   const d = o.delivery, step = nextStep(o), bad = o.problem || o.issue || notOut(o);
   if (slim) return el("div", { class: "tk slim", role: "button", tabindex: 0, onclick: () => openOrder(o.id) }, chTag(o), el("b", {}, o.arrangement || "Order"), el("small", {}, who(o) || o.buyer || ""));
   return el("div", { class: "tk" + (bad ? " bad" : ""), role: "button", tabindex: 0, onclick: () => openOrder(o.id), onkeydown: e => e.key === "Enter" && openOrder(o.id) },
-    el("div", { class: "tags" }, chTag(o), o.fulfil === "pickup" && el("span", { class: "tag pk" }, "Pickup"), o.tone === "quiet" && el("span", { class: "tag q" }, "Sympathy"),
+    el("div", { class: "tags" }, chTag(o), o.fulfil === "pickup" && el("span", { class: "tag pk" }, "Pickup"), o.tone === "quiet" && el("span", { class: "tag q" }, "Sympathy"), o.banner && el("span", { class: "tag bn" }, "Banner"),
       (o.problem || o.issue) && el("span", { class: "tag b" }, o.problem === "delayed" ? "Running late" : "Could not deliver"), notOut(o) && el("span", { class: "tag b" }, "Not out yet"), o.due_date && o.due_date < home.today && open_(o) && el("span", { class: "tag w" }, "Overdue"),
       el("span", { class: "when" }, [(T.day === "today" && o.due_date === home.today) || isDate(T.day) ? "" : dayLabel(o.due_date), o.due_window].filter(Boolean).join(" · "))),
     el("b", {}, o.arrangement || "Order"),
     el("small", {}, [who(o) && "For " + who(o), [o.city, o.zip].filter(Boolean).join(" ")].filter(Boolean).join(" · ")),
-    el("small", {}, [o.order, o.buyer && "from " + o.buyer, cardNote(o), o.media ? o.media + " file" + (o.media > 1 ? "s" : "") : ""].filter(Boolean).join(" · ")),
+    el("small", {}, [o.order, o.buyer && "from " + o.buyer, cardNote(o), bannerNote(o), o.media ? o.media + " file" + (o.media > 1 ? "s" : "") : ""].filter(Boolean).join(" · ")),
     d && el("small", {}, d.provider === "burq" ? "Burq courier" + (d.driver ? ": " + d.driver.split(" ")[0] : "") + (d.eta && o.status === "out" ? " · arriving " + fmtTime(d.eta) : "") : "Driver: " + d.driver),
     o.burq && o.burq.state === "quoted" && el("small", {}, el("span", { class: "tag w" }, "Burq price waiting for your OK")),
     step && el("div", { class: "acts" }, B(step[0], () => act(o, step[1]), "p s")));
@@ -245,7 +262,8 @@ views.prep = { title: "Prep sheet", mount(box) {
     : el("div", { class: "empty" }, P.day === "today" ? "Nothing left to make today." : "Nothing to make for tomorrow yet."));
   const row = o => { const step = nextStep(o);
     return el("div", { class: "card prep" + (o.status === "preparing" ? " on" : "") },
-      el("div", { class: "tags" }, chTag(o), stPill(o), o.fulfil === "pickup" && el("span", { class: "tag pk" }, "Pickup"), o.tone === "quiet" && el("span", { class: "tag q" }, "Sympathy"), notOut(o) && el("span", { class: "tag b" }, "Not out yet"),
+      el("div", { class: "tags" }, chTag(o), stPill(o), o.fulfil === "pickup" && el("span", { class: "tag pk" }, "Pickup"), o.tone === "quiet" && el("span", { class: "tag q" }, "Sympathy"),
+        o.banner && el("span", { class: "tag bn" }, o.banner.printed ? "Banner printed ✓" : "Banner: " + (o.banner.text || "see notes")), notOut(o) && el("span", { class: "tag b" }, "Not out yet"),
         el("span", { class: "when" }, [o.due_date !== t && P.day === "today" ? dayLabel(o.due_date) : "", o.due_window].filter(Boolean).join(" · ")),
         el("span", { class: "grow" }), step && B(step[0], () => act(o, step[1]), "p s"), B("Open", () => openOrder(o.id), "q s")),
       lines(o).map(it => el("b", {}, (Number(it.qty) > 1 ? it.qty + " × " : "") + it.name)),
@@ -529,8 +547,13 @@ function drawer() {
         o.deliveries.filter(y => safeUrl(y.proof_url)).map(y => el("a", { class: "btn s q", href: y.proof_url, target: "_blank", rel: "noopener noreferrer" }, "Burq's delivery photo"))),
       ), el("div", { class: "pcol" },
       x.card && sec(["Card message ", B("Copy", () => copyText(x.card, "Card message"), "s q")], el("div", { class: "quote" }, x.card),
-        el("div", { class: "acts" }, el("a", { class: "btn s", href: CARD_STUDIO + "#find=" + encodeURIComponent(o.order), target: "_blank", rel: "noopener noreferrer", title: "Opens this card in Card Studio, ready to write on the right card. Works on the shop PC while Card Studio is open." }, icon("card", 15), " Write it in Card Studio"),
+        el("div", { class: "acts" }, B([icon("card", 15), " Write it in Card Studio"], () => openStudio("card", o.order), "s", { title: "Opens this card in Card Studio, ready to write on the right card." }),
           el("small", { class: "sub" }, x.card_written ? "Written by the pen " + fmtStamp(x.card_written) : "Not written yet"))),
+      x.banner && sec(["Banner ", x.banner.text && B("Copy", () => copyText(x.banner.text, "Banner wording"), "s q")],
+        x.banner.text ? el("div", { class: "quote" }, x.banner.text) : el("small", { class: "sub" }, "The wording was not found by itself: Ribbon Studio shows the order's notes to pick it from."),
+        x.banner.style && el("small", { class: "sub" }, x.banner.style),
+        el("div", { class: "acts" }, B([icon("ribbon", 15), " Print it in Ribbon Studio"], () => openStudio("ribbon", o.order), "s", { title: "Opens this order's banner in Ribbon Studio with the wording filled in. Check it, then print." }),
+          el("small", { class: "sub" }, x.banner.printed ? "Printed " + fmtStamp(x.banner.printed) : "Not printed yet"))),
       sec("Photos and videos", o.media_list.length ? el("div", { class: "tiles" }, o.media_list.map(mediaTile)) : el("small", { class: "sub" }, "Nothing added yet."), drawer.bar,
         el("div", { class: "acts" }, B([icon("camera", 15), " Arrangement photo"], () => upload("bloom"), "s", { title: "The buyer sees this on the tracking page, and it marks the order ready." }),
           B("Delivery proof", () => upload("proof"), "s q"), B("Other", () => upload("other"), "s q")),

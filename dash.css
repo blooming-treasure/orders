@@ -206,3 +206,5 @@ a.nav{text-decoration:none}
   .hide-m{display:none}
   .tl li{grid-template-columns:86px 1fr}
 }
+.tag.bn{background:#F3E3C3;color:#7A5410}
+button.nav{width:100%;text-align:left;font:inherit;cursor:pointer}
