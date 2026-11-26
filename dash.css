@@ -51,8 +51,9 @@ button.pill{cursor:pointer}
 .chip[aria-pressed=true]{background:var(--green);color:#fff;border-color:var(--green)}
 .in,select.in,textarea.in{padding:8px 11px;border:1px solid var(--line);border-radius:10px;background:var(--white);max-width:100%}
 textarea.in{width:100%;min-height:64px;resize:vertical}
-.in.day{padding:4px 10px;border-radius:999px;font-size:.86rem;margin-left:4px}
-.in.day.on{border-color:var(--green);box-shadow:0 0 0 1px var(--green)}
+.daypick{position:relative;display:inline-flex;align-items:center;gap:6px}
+.daypick input{position:absolute;inset:0;width:100%;height:100%;opacity:0;border:0;padding:0;margin:0;cursor:pointer}
+.daypick.on{background:var(--green);color:#fff;border-color:var(--green)}
 label.f{display:flex;flex-direction:column;gap:3px;font-size:.78rem;color:var(--mute);font-weight:600}
 
 /* tags + status */
@@ -195,16 +196,35 @@ a.nav{text-decoration:none}
 .lg{display:flex;gap:12px;flex-wrap:wrap;font-size:.8rem;color:var(--mute)}
 .lg i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px}
 
+.more{display:contents}
+.morebtn{display:none}
 @media (max-width:860px){
-  #app{grid-template-columns:1fr;padding-bottom:62px}
-  .side{position:fixed;inset:auto 0 0 0;height:auto;flex-direction:row;padding:5px 6px calc(5px + env(safe-area-inset-bottom));z-index:15;overflow-x:auto;gap:2px}
-  .brand,.side .sp,.side .me{display:none}
-  .nav{flex-direction:column;gap:2px;font-size:.68rem;padding:6px 10px;width:auto;min-width:64px;align-items:center;position:relative}
-  .nav b{position:absolute;top:2px;right:6px;margin:0}
+  #app{grid-template-columns:1fr;padding-bottom:calc(60px + env(safe-area-inset-bottom))}
+  /* bottom bar: four main sections + More, five equal tabs */
+  .side{position:fixed;inset:auto 0 0 0;height:auto;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:2px;padding:6px 8px calc(6px + env(safe-area-inset-bottom));z-index:15;overflow:visible;border-top:1px solid rgba(255,255,255,.12)}
+  .brand,.side .sp{display:none}
+  .nav{flex-direction:column;justify-content:center;gap:3px;font-size:.7rem;line-height:1.1;padding:7px 2px;width:auto;min-width:0;align-items:center;position:relative;border-radius:12px}
+  .nav span{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .nav b{position:absolute;top:2px;left:calc(50% + 6px);margin:0;font-size:.64rem;padding:0 6px}
+  .morebtn{display:flex}
+  .morebtn.cur{background:rgba(255,255,255,.14)}
+  /* the rest of the sections: a sheet above the bar, opened by More */
+  .more{display:none;position:fixed;left:8px;right:8px;bottom:calc(66px + env(safe-area-inset-bottom));background:var(--green2);border-radius:18px;padding:10px 8px 6px;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;box-shadow:0 14px 40px rgba(0,0,0,.35);z-index:16}
+  .side.open .more{display:grid}
+  .more .nav{padding:10px 2px}
+  .more .me{grid-column:1/-1;border-top:1px solid rgba(255,255,255,.14);margin-top:4px;padding:9px 6px 5px;text-align:center}
+  .more .me br{display:none}.more .me button{margin-left:10px}
   .top{padding:9px 12px}.view{padding:14px 12px 40px}
+  .view>h1{font-size:1.4rem}
+  /* Today: tighter tiles (three across, the money tile on its own line), filters as two small menus */
+  .stats{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  .stat{padding:8px 11px}.stat b{font-size:1.35rem}
+  .stat.wide{grid-column:1/-1;display:flex;align-items:baseline;gap:8px}
+  .filters{flex:1 1 100%;flex-wrap:nowrap}
+  .filters select.in{flex:1;min-width:0;padding:6px 10px;border-radius:999px;font-size:.86rem}
   .cols{grid-template-columns:repeat(5,minmax(240px,82vw))}
   .hide-m{display:none}
   .tl li{grid-template-columns:86px 1fr}
 }
+}
 .tag.bn{background:#F3E3C3;color:#7A5410}
-button.nav{width:100%;text-align:left;font:inherit;cursor:pointer}

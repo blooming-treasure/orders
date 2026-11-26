@@ -101,18 +101,28 @@ function parseRoute() {
   const p = location.hash.replace(/^#\/?/, "").split("/");
   route = { view: views[p[0]] && (isOwner() || !views[p[0]].owner) ? p[0] : "today", order: p[1] === "o" ? p[2] : null, customer: p[1] === "c" ? p[2] : null };
 }
+const PHONE = matchMedia("(max-width:860px)");
+addEventListener("click", e => {       // a tap anywhere else closes the phone's "More" sheet
+  const s = document.querySelector(".side.open"); if (s && !e.target.closest(".morebtn")) s.classList.remove("open"); });
 function shell() {
-  const nav = Object.entries(views).filter(([, v]) => isOwner() || !v.owner).map(([id, v]) => el("button", { class: "nav", type: "button", "data-v": id, onclick: () => go(id) }, icon(id, 20), el("span", {}, v.title)));
-  const find = el("input", { type: "search", placeholder: "Search every order: name, phone, order number, address, card message", "aria-label": "Search orders", id: "find",
+  // Big screens: one sidebar, in the order of `views`. Phones: a bottom bar with the PRIMARY sections + "More", which
+  // opens a sheet holding the rest. Same buttons for both: `order` keeps the sidebar order although the DOM is grouped.
+  const PRIMARY = ["today", "chat", "orders", "deliveries"];
+  const navs = Object.entries(views).filter(([, v]) => isOwner() || !v.owner).map(([id, v], i) => [id, el("button", { class: "nav", type: "button", "data-v": id, style: "order:" + i, onclick: () => go(id) }, icon(id, 20), el("span", {}, v.title))]);
+  const pick = main => navs.filter(([id]) => PRIMARY.includes(id) === main).map(x => x[1]);
+  const find = el("input", { type: "search", placeholder: PHONE.matches ? "Search orders" : "Search every order: name, phone, order number, address, card message", "aria-label": "Search orders", id: "find",
     oninput: e => { const q = e.target.value.trim(); clearTimeout(find.t); if (q.length >= 3) find.t = setTimeout(() => searchAll(q), 300); },      // results appear while typing, from the 3rd letter
     onkeydown: e => { if (e.key === "Enter" && e.target.value.trim()) { clearTimeout(find.t); searchAll(e.target.value.trim()); } } });
   const searchAll = q => { O.q = q; O.range = "all"; mounted = ""; if (route.view === "orders" && !route.order && !route.customer) show(); else go("orders"); };
   viewBox = el("div", { class: "view" }); drawerBox = el("div");
   app.replaceChildren(
-    el("nav", { class: "side", "aria-label": "Sections" }, el("div", { class: "brand" }, "Blooming Treasure", el("small", {}, "Orders")), nav,
-      el("button", { class: "nav", type: "button", title: "Opens the card writer (pen plotter) on the shop PC.", onclick: () => openStudio("card") }, icon("card", 20), el("span", {}, "Card Studio")),
-      el("button", { class: "nav", type: "button", title: "Opens the banner ribbon printer app on the shop PC.", onclick: () => openStudio("ribbon") }, icon("ribbon", 20), el("span", {}, "Ribbon Studio")), el("div", { class: "sp" }),
-      el("div", { class: "me" }, home.me.name + " · " + (home.me.role === "florist" ? "staff" : home.me.role), el("br"), el("button", { type: "button", onclick: async () => await ask("Sign out on this device?", "Sign out") && signOut() }, "Sign out"))),
+    el("nav", { class: "side", "aria-label": "Sections" }, el("div", { class: "brand", style: "order:-1" }, "Blooming Treasure", el("small", {}, "Orders")), pick(true),
+      el("div", { class: "more" }, pick(false),
+        el("button", { class: "nav", type: "button", style: "order:30", title: "Opens the card writer (pen plotter) on the shop PC.", onclick: () => openStudio("card") }, icon("card", 20), el("span", {}, "Card Studio")),
+        el("button", { class: "nav", type: "button", style: "order:31", title: "Opens the banner ribbon printer app on the shop PC.", onclick: () => openStudio("ribbon") }, icon("ribbon", 20), el("span", {}, "Ribbon Studio")),
+        el("div", { class: "me", style: "order:51" }, home.me.name + " · " + (home.me.role === "florist" ? "staff" : home.me.role), el("br"), el("button", { type: "button", onclick: async () => await ask("Sign out on this device?", "Sign out") && signOut() }, "Sign out"))),
+      el("button", { class: "nav morebtn", type: "button", style: "order:40", "aria-label": "More sections", onclick: e => e.currentTarget.parentElement.classList.toggle("open") }, icon("more", 20), el("span", {}, "More")),
+      el("div", { class: "sp", style: "order:50" })),
     el("main", {}, el("div", { class: "top" }, el("div", { class: "find" }, icon("search", 16), find), el("div", { class: "grow" }), el("span", { id: "mode" }), el("button", { class: "pill", id: "health", type: "button", onclick: systemBox })), viewBox),
     drawerBox);
 }
@@ -129,6 +139,9 @@ function show() {
     const n = b.dataset.v === "team" ? home.pending_devices : b.dataset.v === "chat" ? chats && chats.unread : b.dataset.v === "today" ? home.orders.filter(o => open_(o) && (o.problem || o.issue || notOut(o))).length : 0;
     const old = b.querySelector("b"); if (old) old.remove(); if (n) b.append(el("b", {}, n));
   }
+  const mb = app.querySelector(".morebtn");
+  if (mb) { const hid = [...app.querySelectorAll(".more .nav b")].reduce((a, x) => a + (Number(x.textContent) || 0), 0), old = mb.querySelector("b");
+    if (old) old.remove(); if (hid) mb.append(el("b", {}, hid)); mb.classList.toggle("cur", !!app.querySelector(".more .nav[aria-current]")); }
   const h = health(), hp = document.getElementById("health");
   hp.className = "pill " + h.cls; hp.textContent = h.text;
   document.getElementById("mode").replaceChildren(home.mode !== "live" ? el("span", { class: "pill note hide-m", title: "Customers are not being emailed or texted yet." }, "Record-only: customers are not messaged") : "");
@@ -205,9 +218,13 @@ function pickDay(v) {
 const views = {};
 views.today = { title: "Today", mount(box) {
   this.h1 = el("h1", {}); this.stats = el("div", { class: "stats" }); this.attn = el("div", { class: "attn" }); this.board = el("div", { class: "cols" });
-  this.days = el("div", { class: "chips" }); this.filters = el("div", { class: "row" });
-  this.pick = el("input", { class: "in day", type: "date", "aria-label": "Pick any day", title: "Pick any day", onchange: e => pickDay(e.target.value) });   // made once: a redraw must not close an open calendar
-  this.ctl = el("div", { class: "row" }, this.days, el("label", { class: "sub" }, "Any day ", this.pick), el("div", { class: "grow" }), this.filters);
+  this.days = el("div", { class: "chips" }); this.filters = el("div", { class: "row filters" });
+  // "Pick a day" looks like the other chips; the real date box lies invisible on top of it, so a tap opens the
+  // phone's / browser's own calendar. Made once: a redraw must not close an open calendar.
+  this.pick = el("input", { type: "date", "aria-label": "Pick any day", onchange: e => pickDay(e.target.value), onclick: e => { try { e.target.showPicker(); } catch (x) { /* older browsers open it themselves */ } } });
+  this.pickText = el("span", {}, "Pick a day");
+  this.pickChip = el("label", { class: "chip daypick", title: "Pick any day" }, icon("today", 14), this.pickText, this.pick);
+  this.ctl = el("div", { class: "row" }, this.days, this.pickChip, el("div", { class: "grow" }), this.filters);
   box.append(this.h1, this.stats, this.attn, this.ctl, this.board);
 }, update() {
   const t = home.today, picked = isDate(T.day) ? T.day : "", here = new Set(home.orders.map(o => o.id));
@@ -215,14 +232,14 @@ views.today = { title: "Today", mount(box) {
   const live = all.filter(open_), due = o => !o.due_date || o.due_date <= t;
   const inDay = o => picked ? true : T.day === "today" ? due(o) : T.day === "tomorrow" ? o.due_date === addDays(t, 1) : o.due_date > addDays(t, 1);
   const n = st => live.filter(o => o.status === st && inDay(o)).length, done = all.filter(o => o.status === "delivered" && (T.day === "today" || picked));
-  const stat = (v, label, hot) => el("div", { class: "stat" + (hot ? " hot" : "") }, el("b", {}, v), el("span", {}, label));
+  const stat = (v, label, cls) => el("div", { class: "stat" + (cls ? " " + cls : "") }, el("b", {}, v), el("span", {}, label));
   const sales = home.sales ? Object.values(home.sales).reduce((a, b) => a + Number(b || 0), 0) : null;
   const long = iso => new Date(iso + "T12:00:00").toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", ...(iso.slice(0, 4) !== t.slice(0, 4) && { year: "numeric" }) });
   this.h1.textContent = picked ? long(picked) + (picked === addDays(t, -1) ? " (yesterday)" : "") : T.day === "tomorrow" ? "Tomorrow · " + long(addDays(t, 1)) : T.day === "later" ? "After tomorrow" : long(t);
   if (document.activeElement !== this.pick) this.pick.value = picked;
-  this.pick.classList.toggle("on", !!picked);
+  this.pickChip.classList.toggle("on", !!picked); this.pickText.textContent = picked ? fmtDate(picked) : "Pick a day";
   this.stats.replaceChildren(stat(n("received"), "To make"), stat(n("preparing"), "Being made"), stat(n("ready"), "Ready"), stat(n("out"), "On its way"),
-    ...(T.day === "today" ? [stat(done.length, "Done today"), stat(live.filter(o => o.due_date === addDays(t, 1)).length, "For tomorrow"), sales != null && stat(money(sales), "Sold today")]
+    ...(T.day === "today" ? [stat(done.length, "Done today"), stat(live.filter(o => o.due_date === addDays(t, 1)).length, "For tomorrow"), sales != null && stat(money(sales), "Sold today", "wide")]
       : [(picked || T.day === "tomorrow") && stat(done.length, "Done"), stat(live.filter(inDay).length + done.length, picked && T.got !== picked ? "Orders (loading…)" : "Orders in all")]).filter(Boolean));
   this.rest(t, all, home.orders.filter(open_), inDay, picked, due);       // the warnings and chip counts always look at everything open
 }, rest(t, all, live, inDay, picked, due) {
@@ -239,7 +256,10 @@ views.today = { title: "Today", mount(box) {
     ...quotes.map(o => A(`${o.order}: Burq price ${money(o.burq.quote && o.burq.quote.fee)} waiting for your OK`, () => openOrder(o.id)))].filter(Boolean));
   const cnt = id => live.filter(o => id === "today" ? due(o) : id === "tomorrow" ? o.due_date === addDays(t, 1) : o.due_date > addDays(t, 1)).length;
   this.days.replaceChildren(...chipRow([["today", `Today (${cnt("today")})`], ["tomorrow", `Tomorrow (${cnt("tomorrow")})`], ["later", `Later (${cnt("later")})`]], () => T.day, v => T.day = v).childNodes);
-  this.filters.replaceChildren(chipRow([["", "All"], ...Object.entries(CH)], () => T.ch, v => T.ch = v), chipRow([["", "Both"], ["delivery", "Delivery"], ["pickup", "Pickup"]], () => T.ful, v => T.ful = v));
+  if (PHONE.matches) this.filters.replaceChildren(      // phones: two small menus instead of two more rows of chips
+    select([["", "All order types"], ...Object.entries(CH)], T.ch, v => { T.ch = v; show(); }, "Order type"),
+    select([["", "Delivery + pickup"], ["delivery", "Delivery only"], ["pickup", "Pickup only"]], T.ful, v => { T.ful = v; show(); }, "Delivery or pickup"));
+  else this.filters.replaceChildren(chipRow([["", "All"], ...Object.entries(CH)], () => T.ch, v => T.ch = v), chipRow([["", "Both"], ["delivery", "Delivery"], ["pickup", "Pickup"]], () => T.ful, v => T.ful = v));
   const list = all.filter(o => (o.status === "delivered" ? T.day === "today" || picked : inDay(o)) && (!T.ch || o.channel === T.ch) && (!T.ful || o.fulfil === T.ful));
   this.board.replaceChildren(...Object.entries(ST).slice(0, 5).map(([st, label]) => { const xs = list.filter(o => o.status === st);
     return el("section", { class: "col" }, el("h2", {}, st === "delivered" ? (T.day === "today" ? "Done today" : "Done") : label, el("span", {}, xs.length)), xs.length ? xs.map(o => card(o, st === "delivered")) : el("div", { class: "empty" }, "Nothing here")); }));

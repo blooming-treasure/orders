@@ -20,6 +20,7 @@ const ICONS = {
   prep: "M9 4h6v3H9zM9 5H6v15h12V5h-3M8.5 13l2 2 4-4.5",
   card: "M4 20l4-1L19 8l-3-3L5 16l-1 4zM14 7l3 3",
   ribbon: "M7 3h10v18l-5-4-5 4zM10 8h4M10 11.5h4",
+  more: "M4 6h16M4 12h16M4 18h16",
   chat: "M4 5h16a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H10l-5 4v-4H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z",
   orders: "M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01",
   deliveries: "M3 7h11v9H3zM14 10h4l3 3v3h-7zM7 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM17 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z",
