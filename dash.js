@@ -15,7 +15,7 @@ const MSG = { confirm_phone: "We have your order", bloom_reveal: "Arrangement ph
 const MSG_STATE = { shadow: "Recorded only", queued: "Waiting to send", sent: "Sent", skipped: "Skipped", failed: "Failed", held: "On hold" };
 const ACT = { "device.first": "Signed in on a first device", "device.asked": "New device asked for access", "order.view": "Opened an order", "customer.view": "Opened a customer",
   "orders.search": "Searched orders", "orders.export": "Exported orders", "customers.search": "Searched customers", "order.start": "Started making", "order.ready": "Marked ready", "order.out": "Marked out for delivery",
-  "order.delivered": "Marked delivered", "order.problem": "Marked could not deliver", "order.delayed": "Marked running late", "order.resolve": "Cleared a problem", "order.undo": "Undid a step",
+  "order.delivered": "Marked delivered", "order.problem": "Marked could not deliver", "order.delayed": "Marked running late", "order.resolve": "Cleared a problem", "order.undo": "Undid a step", "chat.view": "Read a customer's texts", "chat.send": "Sent a text", "order.burq_book": "Picked a Burq courier",
   "order.assign": "Assigned a driver", "order.unassign": "Removed the driver", "order.note": "Added a note", "order.sms_yes": "Recorded yes to texts", "order.sms_no": "Recorded no to texts",
   "order.burq_quote": "Asked Burq for a price", "order.burq_book": "Confirmed a Burq booking", "order.burq_cancel": "Cancelled a Burq request", "media.add": "Added a file",
   "driver.claim": "Took a delivery", "driver.start": "Started a delivery", "driver.delivered": "Delivered", "driver.problem": "Reported a problem", "driver.note": "Added a note",
@@ -46,7 +46,9 @@ async function call(fn, body) {
 }
 let seen = null;
 async function refresh() {
-  home = await call("dash_home");
+  const [h, c] = await Promise.all([call("dash_home"), call("dash_chats").catch(() => null)]);
+  home = h;
+  if (c) { if (chats && c.unread > chats.unread && route.view !== "chat") toast("New text from a customer", false, ["Open", () => go("chat")]); chats = c; }
   const fresh = seen ? home.orders.filter(o => !seen.has(o.id) && open_(o)) : [];      // orders that arrived since the last look
   if (fresh.length) { toast(fresh.length === 1 ? `New ${CH[fresh[0].channel].toLowerCase()} order: ${fresh[0].arrangement || fresh[0].order}` : `${fresh.length} new orders`);
     if (document.visibilityState !== "visible") document.title = `(${fresh.length}) New order · Blooming Treasure`; }
@@ -106,7 +108,7 @@ function show() {
   parseRoute();
   for (const b of app.querySelectorAll(".nav")) {
     b.toggleAttribute("aria-current", b.dataset.v === route.view); if (b.dataset.v === route.view) b.setAttribute("aria-current", "page");
-    const n = b.dataset.v === "team" ? home.pending_devices : b.dataset.v === "today" ? home.orders.filter(o => open_(o) && (o.problem || o.issue || notOut(o))).length : 0;
+    const n = b.dataset.v === "team" ? home.pending_devices : b.dataset.v === "chat" ? chats && chats.unread : b.dataset.v === "today" ? home.orders.filter(o => open_(o) && (o.problem || o.issue || notOut(o))).length : 0;
     const old = b.querySelector("b"); if (old) old.remove(); if (n) b.append(el("b", {}, n));
   }
   const h = health(), hp = document.getElementById("health");
@@ -224,6 +226,70 @@ views.prep = { title: "Prep sheet", mount(box) {
       o.card_text && el("div", { class: "quote" }, o.card_text), o.card && el("small", { class: o.card_written ? "sub" : "tag w" }, o.card_written ? "Card written " + fmtTime(o.card_written) : "Card not written yet"),
       o.instructions && el("small", {}, el("b", {}, "Instructions: "), o.instructions)); };
   this.list.replaceChildren(...todo.map(row), made.length ? el("section", { class: "col" }, el("h2", {}, "Already made", el("span", {}, made.length)), made.map(o => card(o, true))) : "");
+} };
+
+// ------------------------------------------------------------------------------------------ Texts (two-way, with pictures)
+// The shop PC carries texts between Twilio and the database (loop/chat.py); this screen only reads and queues them.
+let chats = null;
+const X = { phone: "", thread: null, files: [], busy: false };
+async function loadThread() {
+  if (!X.phone) return;
+  const t = await call("dash_chat", { p_phone: X.phone });
+  if (t.phone === X.phone) { X.thread = t; if (route.view === "chat") views.chat.update(); }
+}
+function openChat(phone) {
+  X.phone = phone; X.thread = null; X.files = [];
+  if (route.view === "chat" && !route.order && !route.customer) { views.chat.update(); loadThread().catch(e => toast(e.message, true)); } else go("chat");
+}
+setInterval(() => { if (home && route.view === "chat" && document.visibilityState === "visible" && !X.busy) {
+  call("dash_chats").then(c => { chats = c; views.chat.update(); }).catch(() => {}); loadThread().catch(() => {}); } }, 5000);
+views.chat = { title: "Texts", mount(box) {
+  this.key = ""; this.note = el("p", { class: "sub" }); this.list = el("div", { class: "threads" }); this.head = el("div", { class: "chead" }); this.msgs = el("div", { class: "msgs" }); this.chosen = el("div", { class: "acts" });
+  this.text = el("textarea", { class: "in grow", rows: 2, placeholder: "Type a text. Enter sends, Shift+Enter makes a new line.", "aria-label": "Text to send", onkeydown: e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); this.send(); } } });
+  this.photos = el("input", { type: "file", accept: "image/*", multiple: true, hidden: true, onchange: () => { X.files = X.files.concat([...this.photos.files]).slice(0, 5); this.photos.value = ""; this.update(); } });
+  this.sendBtn = el("button", { class: "btn p", type: "button", onclick: () => this.send() }, "Send");
+  this.bar = el("div", { class: "composer" }, this.chosen, el("div", { class: "row" }, el("button", { class: "btn q", type: "button", title: "Add up to 5 pictures", onclick: () => this.photos.click() }, icon("camera", 16), " Picture"), this.text, this.sendBtn), this.photos);
+  const num = el("input", { class: "in", type: "tel", placeholder: "Open a number, e.g. 443 555 0123", "aria-label": "Phone number",
+    onkeydown: e => { if (e.key !== "Enter") return; const d = e.target.value.replace(/\D/g, "").replace(/^1(?=\d{10}$)/, ""); if (d.length !== 10) return toast("Type the 10-digit mobile number", true); e.target.value = ""; openChat("+1" + d); } });
+  box.append(el("h1", {}, "Texts"), this.note, el("div", { class: "chat" }, el("div", { class: "tcol" }, num, this.list), el("div", { class: "pane" }, this.head, this.msgs, this.bar)));
+  if (X.phone) loadThread().catch(e => toast(e.message, true));
+}, async send() {
+  const body = this.text.value.trim();
+  if (X.busy || !X.phone || (!body && !X.files.length)) return;
+  X.busy = true; this.sendBtn.disabled = true; this.sendBtn.textContent = "Sending…";
+  try {
+    const id = crypto.randomUUID(), media = [];
+    for (const [i, f] of X.files.entries()) { await put(`chat/${id}/${i}.jpg`, await shrink(f), "image/jpeg"); media.push({ path: `chat/${id}/${i}.jpg`, type: "image/jpeg" }); }
+    await call("dash_chat_send", { p_phone: X.phone, p_body: body, p_media: media, p_id: id });
+    this.text.value = ""; X.files = []; await loadThread();
+  } catch (e) { toast("Not sent: " + e.message, true); }
+  X.busy = false; this.sendBtn.disabled = false; this.sendBtn.textContent = "Send"; this.update();
+}, update() {
+  if (!this.list) return;
+  const live = home.beats.chat && (new Date(home.now) - new Date(home.beats.chat.at)) < 5 * 60000;
+  this.note.textContent = chats && chats.number ? `Customers text the shop at ${phoneNice(chats.number)}. ` + (live ? "Texts arrive here within seconds." : "The shop PC is not carrying texts right now: is it on?")
+    : "Texting is not connected yet (the Twilio number is still being set up). Nothing can be sent or received.";
+  const ts = chats ? chats.threads : [];
+  this.list.replaceChildren(...(ts.length ? ts.map(t => el("button", { class: "thread" + (t.phone === X.phone ? " on" : ""), type: "button", onclick: () => openChat(t.phone) },
+    el("b", {}, t.name || phoneNice(t.phone)), t.unread ? el("i", {}, t.unread) : el("time", {}, ago(t.last_at)), el("small", {}, (t.last_dir === "out" ? "You: " : "") + t.last_body)))
+    : [el("div", { class: "empty" }, "No texts yet.")]));
+  this.bar.hidden = !X.phone;
+  this.chosen.replaceChildren(...X.files.map((f, i) => el("span", { class: "tag" }, f.name.slice(0, 24), " ", el("button", { type: "button", class: "x", "aria-label": "Remove picture", onclick: () => { X.files.splice(i, 1); this.update(); } }, "×"))));
+  const t = X.thread;
+  if (!X.phone) { this.head.replaceChildren(el("span", { class: "sub" }, "Pick a conversation on the left, or type a number to open one.")); this.msgs.replaceChildren(); this.key = ""; return; }
+  this.head.replaceChildren(el("b", {}, (t && t.name) || phoneNice(X.phone)), t && t.name ? el("small", { class: "sub" }, phoneNice(X.phone)) : "",
+    el("a", { class: "btn s q", href: "tel:" + X.phone }, icon("phone", 15), " Call"), t && t.customer_id ? B("Customer", () => openCustomer(t.customer_id), "s q") : "",
+    ...(t ? t.orders.map(o => B(`${o.order} · ${ST[o.status] || o.status}`, () => openOrder(o.id), "s q", { title: [o.arrangement, dayLabel(o.due_date)].filter(Boolean).join(" · ") })) : []),
+    t && t.stopped ? el("span", { class: "tag b" }, "Replied STOP: cannot be texted") : t && !t.can_text ? el("span", { class: "tag w" }, "Has not texted the shop or agreed to texts yet") : "");
+  const key = X.phone + "|" + (t ? t.messages.map(m => m.id + m.state).join() : "…");
+  if (key === this.key) return;
+  this.key = key;
+  this.msgs.replaceChildren(...(!t ? [el("div", { class: "center" }, "Opening…")] : t.messages.length ? t.messages.map(m => { const box = el("div", { class: "msg " + m.dir + (m.state === "failed" ? " failed" : "") });
+    for (const f of m.media || []) { if (!/^image\//.test(f.type) || /heic/.test(f.type)) { box.append(el("small", {}, "Attachment the dashboard cannot show (" + f.type + ")")); continue; }
+      const img = el("img", { alt: "Picture", onclick: () => viewMedia({ path: f.path, kind: "text", at: m.at, type: "photo" }) }); box.append(img); mediaUrl(f.path).then(u => { img.src = u; }).catch(() => {}); }
+    box.append(m.body, el("small", {}, [fmtStamp(m.at), m.dir === "out" && m.by, m.dir === "out" && ({ queued: "waiting for the shop PC", sending: "sending", sent: "sent", delivered: "delivered", failed: "NOT sent: " + (m.error || "failed") })[m.state]].filter(Boolean).join(" · ")));
+    return box; }) : [el("div", { class: "empty" }, "No texts with this number yet.")]));
+  this.msgs.scrollTop = this.msgs.scrollHeight;
 } };
 
 // ------------------------------------------------------------------------------------------ Orders (search + history)
@@ -440,7 +506,8 @@ function drawer() {
         x.extras && kv(Object.entries(x.extras).filter(([k]) => !["To", "Delivery date", "Pickup date", "Sender phone", "Occasion"].includes(k)))),
       ), el("div", { class: "pcol" },
       sec("Buyer", c ? [el("div", { class: "row" }, el("b", { class: "grow" }, c.name || "No name"), B(`${c.orders} order${c.orders === 1 ? "" : "s"} · ${money(c.spent)}`, () => openCustomer(c.id), "s q")),
-        el("div", { class: "acts" }, c.phones.map(p => el("a", { class: "btn s q", href: "tel:" + p }, icon("phone", 15), " " + phoneNice(p))), c.emails.map(e => el("a", { class: "btn s q", href: "mailto:" + e }, e))), texts]
+        el("div", { class: "acts" }, c.phones.map(p => el("a", { class: "btn s q", href: "tel:" + p }, icon("phone", 15), " " + phoneNice(p))),
+          c.phones.slice(0, 1).map(p => B([icon("chat", 15), " Text"], () => openChat(p), "s q")), c.emails.map(e => el("a", { class: "btn s q", href: "mailto:" + e }, e))), texts]
         : el("small", {}, x.buyer || "No buyer details", x.wire_no ? " · wire order " + x.wire_no : "", o.channel === "walkin" ? " (walk-in sales have no customer record)" : "")),
       o.channel !== "walkin" && o.channel !== "wire" && sec("Customer's tracking page", el("div", { class: "acts" }, B("Copy link", () => copyText(TRACK + o.token, "Tracking link"), "s q"),
         el("a", { class: "btn s q", href: TRACK + o.token, target: "_blank", rel: "noopener noreferrer" }, "Open"),
