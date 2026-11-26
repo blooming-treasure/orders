@@ -7,14 +7,15 @@ const EV = { "order.received": "Order received", "prep.started": "Started making
   "bloom.photo_added": "Arrangement photo added", "delivery.assigned": "Driver assigned", "delivery.unassigned": "Driver removed",
   "delivery.booked": "Courier booking", "delivery.out": "Out for delivery", "delivery.completed": "Delivered", "pickup.collected": "Collected",
   "delivery.failed": "Could not deliver", "delivery.delayed": "Running late", "issue.resolved": "Problem cleared", "order.cancelled": "Cancelled",
-  "note.added": "Note", "media.added": "File added" };
+  "note.added": "Note", "media.added": "File added", "step.undone": "Undone" };
+const STEPS = ["prep.started", "order.ready", "pickup.ready", "delivery.out", "delivery.completed", "pickup.collected", "delivery.failed", "delivery.delayed"];   // what Undo can take back
 const SRC = { shopify: "website", hana: "Hana", hana_mark: "marked in Hana, not verified", shopify_mark: "marked in Shopify, not verified", burq: "Burq", driver: "driver", staff: "staff" };
 const MSG = { confirm_phone: "We have your order", bloom_reveal: "Arrangement photo", on_its_way: "On its way", delivered: "Delivered", delivery_problem: "Delivery problem",
   pickup_ready: "Ready to collect", review_ask: "Review invitation", thank_you_15: "Thank-you 15% code" };
 const MSG_STATE = { shadow: "Recorded only", queued: "Waiting to send", sent: "Sent", skipped: "Skipped", failed: "Failed", held: "On hold" };
 const ACT = { "device.first": "Signed in on a first device", "device.asked": "New device asked for access", "order.view": "Opened an order", "customer.view": "Opened a customer",
   "orders.search": "Searched orders", "orders.export": "Exported orders", "customers.search": "Searched customers", "order.start": "Started making", "order.ready": "Marked ready", "order.out": "Marked out for delivery",
-  "order.delivered": "Marked delivered", "order.problem": "Marked could not deliver", "order.delayed": "Marked running late", "order.resolve": "Cleared a problem",
+  "order.delivered": "Marked delivered", "order.problem": "Marked could not deliver", "order.delayed": "Marked running late", "order.resolve": "Cleared a problem", "order.undo": "Undid a step",
   "order.assign": "Assigned a driver", "order.unassign": "Removed the driver", "order.note": "Added a note", "order.sms_yes": "Recorded yes to texts", "order.sms_no": "Recorded no to texts",
   "order.burq_quote": "Asked Burq for a price", "order.burq_book": "Confirmed a Burq booking", "order.burq_cancel": "Cancelled a Burq request", "media.add": "Added a file",
   "driver.claim": "Took a delivery", "driver.start": "Started a delivery", "driver.delivered": "Delivered", "driver.problem": "Reported a problem", "driver.note": "Added a note",
@@ -49,7 +50,12 @@ async function refresh() {
 }
 async function act(o, action, arg = {}, quiet) {
   if (busy) return; busy = true; show();
-  try { await call("dash_action", { p_order: o.id, p_action: action, p_arg: { nonce: nonce(), ...arg } }); await Promise.all([refresh(), route.order && loadDetail()]); quiet || toast("Saved: " + o.order); }
+  try {
+    const undo = action === "undo", r = undo ? await call("dash_undo", { p_order: o.id }) : await call("dash_action", { p_order: o.id, p_action: action, p_arg: { nonce: nonce(), ...arg } });
+    await Promise.all([refresh(), route.order && loadDetail()]);
+    if (undo) toast(r.told ? `Undone: ${o.order}. The buyer was already sent a message about that step.` : "Undone: " + o.order, !!r.told);
+    else quiet || toast("Saved: " + o.order, false, ["start", "ready", "out", "delivered", "problem", "delayed"].includes(action) && ["Undo", () => act(o, "undo")]);
+  }
   catch (e) { toast("Not saved: " + e.message, true); }
   finally { busy = false; show(); }
 }
@@ -344,10 +350,12 @@ function drawer() {
     for (const [i, f] of files.entries()) { try { await uploadMedia(o.id, f, kind, "", p => drawer.bar.replaceChildren(el("small", {}, `Sending ${i + 1} of ${files.length}…`), el("div", { class: "bar2" }, el("i", { style: `width:${Math.round(p * 100)}%` })))); }
       catch (e) { toast(`${f.name}: ${e.message}`, true); } }
     drawer.bar.replaceChildren(); await Promise.all([loadDetail(), refresh()]); show(); toast(files.length > 1 ? `${files.length} files added` : "File added"); }; pick.click(); };
+  const last = o.events.filter(e => STEPS.includes(e.type) || e.type === "step.undone").pop();     // the newest step, or the undo that took it back
   const moves = [step && B(step[0], () => act(o, step[1]), "p"),
     o.status === "received" && B(o.fulfil === "pickup" ? "Ready for pickup" : "Ready", () => act(o, "ready")),
     o.status === "out" && B("Running late", () => act(o, "delayed"), "d"), o.status === "out" && B("Could not deliver", () => act(o, "problem"), "d"),
-    o.status === "out" && d && d.provider === "burq" && B("Mark delivered", () => act(o, "delivered"))].filter(Boolean);
+    o.status === "out" && d && d.provider === "burq" && B("Mark delivered", () => act(o, "delivered")),
+    last && last.type !== "step.undone" && ["staff", "driver"].includes(last.source) && Date.now() - new Date(last.at) < 864e5 && B("Undo: " + EV[last.type], () => act(o, "undo"), "q", { title: "Takes back the last step the team tapped (within 24 hours)." })].filter(Boolean);
   const texts = !c || !c.phones.length || !open_(o) ? null : o.sms_updates ? el("div", { class: "acts" }, el("small", {}, "Order texts are on for this buyer."), B("They said no", () => act(o, "sms_no"), "q s"))
     : el("div", { class: "acts" }, el("small", {}, o.sms_asked ? "Buyer said no to texts." : "Ask: “May we text you updates about this order?”"), B("Said yes", () => act(o, "sms_yes"), "s"), !o.sms_asked && B("Said no", () => act(o, "sms_no"), "q s"));
   const mapNode = (o.trail.length || (d && d.lat)) ? (drawer.map && drawer.mapFor === o.id ? drawer.map : (drawer.mapFor = o.id, drawer.map = el("div", { class: "map" }))) : null;
