@@ -468,10 +468,18 @@ function drawer() {
     : el("div", { class: "acts" }, el("small", {}, o.sms_asked ? "Buyer said no to texts." : "Ask: “May we text you updates about this order?”"), B("Said yes", () => act(o, "sms_yes"), "s"), !o.sms_asked && B("Said no", () => act(o, "sms_no"), "q s"));
   const mapNode = (o.trail.length || (d && d.lat)) ? (drawer.map && drawer.mapFor === o.id ? drawer.map : (drawer.mapFor = o.id, drawer.map = el("div", { class: "map" }))) : null;
   // The arrangement's picture: website orders carry their product photo; Hana orders (phone, walk-in, wire) have none.
-  const pic = safeUrl(o.image) ? el("a", { class: "pic", href: o.image, target: "_blank", rel: "noopener noreferrer", title: "Open the picture full size" },
-      el("img", { src: o.image + (o.image.includes("?") ? "&" : "?") + "width=900", alt: o.arrangement || "Arrangement" }))
-    : el("div", { class: "pic none" }, el("small", { class: "sub" }, o.channel === "web" ? "This product has no picture on the website."
-      : "No catalogue picture: phone, walk-in and wire orders come from Hana as text only. Add an arrangement photo and it appears under Photos."));
+  // Clicking it opens the arrangement itself: the product page for a website order; for a Hana order the link the sender
+  // put in the order (wire orders sometimes carry one), else a picture search for its name.
+  const web = o.channel === "web", first = (x.items && x.items[0] && x.items[0].name) || o.arrangement || "flower arrangement";
+  const sent = ([o.instructions, ...(x.items || []).map(it => it.name)].filter(Boolean).join(" ").match(/https:\/\/[^\s"'<>)]+/) || [])[0];
+  const picHref = web ? (safeUrl(x.product_url) ? x.product_url : "https://bloomingtreasure.com/search?q=" + encodeURIComponent(o.arrangement || ""))
+    : safeUrl(sent) ? sent : "https://www.google.com/search?tbm=isch&q=" + encodeURIComponent(first + (o.channel === "wire" && x.hana_type ? " " + x.hana_type.replace(/\s*order$/i, "") : ""));
+  const picTitle = web ? "Open this arrangement on the website" : sent ? "Open the link that came with this order" : "Search for pictures of this arrangement";
+  const picLink = { href: picHref, target: "_blank", rel: "noopener noreferrer", title: picTitle };
+  const pic = safeUrl(o.image) ? el("a", { class: "pic", ...picLink }, el("img", { src: o.image + (o.image.includes("?") ? "&" : "?") + "width=900", alt: o.arrangement || "Arrangement" }))
+    : el("a", { class: "pic none", ...picLink }, el("small", { class: "sub" }, web ? "This product has no picture on the website. Click to open it there."
+      : sent ? "No picture came with this order. Click to open the link the sender included." : "No picture came with this order (Hana sends text only). Click to search for what it looks like."));
+  const extras = x.extras && kv(Object.entries(x.extras).filter(([k]) => !["To", "Delivery date", "Pickup date", "Sender phone", "Occasion"].includes(k)));     // Vase, Notes, Fulfillment, Delivery time...
   drawerBox.replaceChildren(el("div", { class: "scrim", onclick: closeDrawer }), el("aside", { class: "drawer wide", "aria-label": "Order " + o.order },
     el("header", {}, el("div", { class: "row" }, el("h2", {}, o.arrangement || "Order"), el("button", { class: "x", type: "button", "aria-label": "Close", onclick: closeDrawer }, icon("close", 20))),
       el("div", { class: "tags" }, chTag(o), stPill(o), o.fulfil === "pickup" && el("span", { class: "tag pk" }, "Pickup"), o.tone === "quiet" && el("span", { class: "tag q" }, "Sympathy: quiet wording"),
@@ -483,8 +491,8 @@ function drawer() {
       o.fulfil === "delivery" && sec("Deliver to", r ? [el("b", {}, r.name || o.for || ""), el("div", {}, addr),
         el("div", { class: "acts" }, el("a", { class: "btn s q", href: "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(addr), target: "_blank", rel: "noopener noreferrer" }, icon("pin", 15), " Map"),
           r.phone && el("a", { class: "btn s q", href: "tel:" + r.phone }, icon("phone", 15), " " + phoneNice(r.phone)), B("Copy address", () => copyText(addr, "Address"), "s q"))] : el("small", {}, "No address on this order."),
-        o.instructions && el("div", { class: "quote" }, o.instructions)),
-      o.fulfil === "pickup" && o.instructions && sec("Instructions", el("div", { class: "quote" }, o.instructions)),
+        o.instructions && el("div", { class: "quote" }, o.instructions), extras),
+      o.fulfil === "pickup" && sec("Pickup", o.instructions && el("div", { class: "quote" }, o.instructions), extras),
       o.fulfil === "delivery" && o.status !== "cancelled" && sec("Delivery",
         d && kv([[d.provider === "burq" ? "Burq courier" : "Shop driver", d.driver || "not assigned yet"], ["Vehicle", d.vehicle], ["Status", (d.status || "").replace(/_/g, " ")], ["Arriving about", o.status === "out" ? fmtTime(d.eta) : ""],
           safeUrl(d.tracking_url) && ["Burq tracking", el("a", { href: d.tracking_url, target: "_blank", rel: "noopener noreferrer" }, "open")],
@@ -502,8 +510,7 @@ function drawer() {
         el("small", { class: "sub" }, "Photos are kept for good. Videos are compressed by the shop PC and also saved in its Blooming Treasure Orders folder.")),
       sec("Items", (x.items || []).map(it => el("div", { class: "row" }, el("span", { class: "grow" }, (Number(it.qty) > 1 ? it.qty + " × " : "") + it.name), el("span", {}, money(it.amount)))),
         kv([["Products", money(m.product)], ["Delivery", money(m.delivery)], ["Wire relay", money(m.relay)], ["Tax", money(m.tax)], ["Discount", m.discount && Number(m.discount) ? "-" + money(m.discount) : ""], ["Tip", money(m.tip)],
-          ["Total", el("b", {}, money(o.total))], ["Paid by", x.payment], ["Coupon", x.coupon], ["Taken by", x.taken_by], ["Occasion", o.occasion]]),
-        x.extras && kv(Object.entries(x.extras).filter(([k]) => !["To", "Delivery date", "Pickup date", "Sender phone", "Occasion"].includes(k)))),
+          ["Total", el("b", {}, money(o.total))], ["Paid by", x.payment], ["Coupon", x.coupon], ["Taken by", x.taken_by], ["Occasion", o.occasion]])),
       ), el("div", { class: "pcol" },
       sec("Buyer", c ? [el("div", { class: "row" }, el("b", { class: "grow" }, c.name || "No name"), B(`${c.orders} order${c.orders === 1 ? "" : "s"} · ${money(c.spent)}`, () => openCustomer(c.id), "s q")),
         el("div", { class: "acts" }, c.phones.map(p => el("a", { class: "btn s q", href: "tel:" + p }, icon("phone", 15), " " + phoneNice(p))),
