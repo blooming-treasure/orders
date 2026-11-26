@@ -104,6 +104,16 @@ label.f{display:flex;flex-direction:column;gap:3px;font-size:.78rem;color:var(--
 .drawer{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:min(780px,calc(100vw - 28px));max-height:calc(100vh - 44px);background:var(--ivory);z-index:21;display:flex;flex-direction:column;border-radius:16px;overflow:hidden;box-shadow:0 24px 70px rgba(34,49,42,.38)}
 @media (max-width:700px){.drawer{top:0;left:0;transform:none;width:100vw;height:100vh;max-height:none;border-radius:0}}
 a.nav{text-decoration:none}
+.pcol{display:flex;flex-direction:column;gap:12px}
+.pcol>*{flex:none}
+.pic{display:block;border-radius:12px;overflow:hidden;border:1px solid var(--line);background:var(--white)}
+.pic img{display:block;width:100%;max-height:min(44vh,440px);object-fit:contain}
+.pic.none{padding:12px 14px}
+@media (min-width:1100px){      /* big screens: the whole order in three columns, nothing to scroll (a long history scrolls in its own column) */
+  .drawer.wide{width:min(1560px,calc(100vw - 40px))}
+  .drawer.wide .body{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:minmax(0,1fr);gap:12px;overflow:hidden;padding:14px 16px 16px}
+  .drawer.wide .pcol{min-height:0;overflow-y:auto;padding-right:2px}
+}
 .burq3{display:flex;flex-direction:column;gap:6px;margin-top:6px}
 .burq3 .row{background:var(--white);border:1px solid var(--line);border-radius:10px;padding:7px 10px;align-items:center}
 .preps{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:12px;align-items:start}

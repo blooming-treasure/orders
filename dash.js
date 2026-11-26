@@ -401,14 +401,19 @@ function drawer() {
   const texts = !c || !c.phones.length || !open_(o) ? null : o.sms_updates ? el("div", { class: "acts" }, el("small", {}, "Order texts are on for this buyer."), B("They said no", () => act(o, "sms_no"), "q s"))
     : el("div", { class: "acts" }, el("small", {}, o.sms_asked ? "Buyer said no to texts." : "Ask: “May we text you updates about this order?”"), B("Said yes", () => act(o, "sms_yes"), "s"), !o.sms_asked && B("Said no", () => act(o, "sms_no"), "q s"));
   const mapNode = (o.trail.length || (d && d.lat)) ? (drawer.map && drawer.mapFor === o.id ? drawer.map : (drawer.mapFor = o.id, drawer.map = el("div", { class: "map" }))) : null;
-  drawerBox.replaceChildren(el("div", { class: "scrim", onclick: closeDrawer }), el("aside", { class: "drawer", "aria-label": "Order " + o.order },
+  // The arrangement's picture: website orders carry their product photo; Hana orders (phone, walk-in, wire) have none.
+  const pic = safeUrl(o.image) ? el("a", { class: "pic", href: o.image, target: "_blank", rel: "noopener noreferrer", title: "Open the picture full size" },
+      el("img", { src: o.image + (o.image.includes("?") ? "&" : "?") + "width=900", alt: o.arrangement || "Arrangement" }))
+    : el("div", { class: "pic none" }, el("small", { class: "sub" }, o.channel === "web" ? "This product has no picture on the website."
+      : "No catalogue picture: phone, walk-in and wire orders come from Hana as text only. Add an arrangement photo and it appears under Photos."));
+  drawerBox.replaceChildren(el("div", { class: "scrim", onclick: closeDrawer }), el("aside", { class: "drawer wide", "aria-label": "Order " + o.order },
     el("header", {}, el("div", { class: "row" }, el("h2", {}, o.arrangement || "Order"), el("button", { class: "x", type: "button", "aria-label": "Close", onclick: closeDrawer }, icon("close", 20))),
       el("div", { class: "tags" }, chTag(o), stPill(o), o.fulfil === "pickup" && el("span", { class: "tag pk" }, "Pickup"), o.tone === "quiet" && el("span", { class: "tag q" }, "Sympathy: quiet wording"),
         (o.problem || o.issue) && el("span", { class: "tag b" }, o.problem === "delayed" ? "Running late" : "Could not deliver"), x.hana_status === "Rejected" && el("span", { class: "tag b" }, "Rejected in Hana"),
         el("span", { class: "sub" }, [o.order, dayLabel(o.due_date), o.due_window].filter(Boolean).join(" · "))),
       o.status !== "cancelled" && el("div", { class: "steps", title: ST[o.status] }, [0, 1, 2, 3, 4].map(i => el("span", { class: i <= rank ? "on" : "" }))),
       moves.length ? el("div", { class: "acts" }, moves) : null),
-    el("div", { class: "body" },
+    el("div", { class: "body" }, el("div", { class: "pcol" }, pic,
       o.fulfil === "delivery" && sec("Deliver to", r ? [el("b", {}, r.name || o.for || ""), el("div", {}, addr),
         el("div", { class: "acts" }, el("a", { class: "btn s q", href: "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(addr), target: "_blank", rel: "noopener noreferrer" }, icon("pin", 15), " Map"),
           r.phone && el("a", { class: "btn s q", href: "tel:" + r.phone }, icon("phone", 15), " " + phoneNice(r.phone)), B("Copy address", () => copyText(addr, "Address"), "s q"))] : el("small", {}, "No address on this order."),
@@ -421,6 +426,7 @@ function drawer() {
             ["Difference", (Number(m.delivery || 0) * 100 >= o.courier_cost ? "+" : "-") + money(Math.abs(Number(m.delivery || 0) - o.courier_cost / 100))]] : [])]),
         canPlan(o) && el("div", { class: "acts" }, driverPick(o)), canPlan(o) && burqLine(o), mapNode,
         o.deliveries.filter(y => safeUrl(y.proof_url)).map(y => el("a", { class: "btn s q", href: y.proof_url, target: "_blank", rel: "noopener noreferrer" }, "Burq's delivery photo"))),
+      ), el("div", { class: "pcol" },
       x.card && sec(["Card message ", B("Copy", () => copyText(x.card, "Card message"), "s q")], el("div", { class: "quote" }, x.card),
         el("div", { class: "acts" }, el("a", { class: "btn s", href: CARD_STUDIO + "#find=" + encodeURIComponent(o.order), target: "_blank", rel: "noopener noreferrer", title: "Opens this card in Card Studio, ready to write on the right card. Works on the shop PC while Card Studio is open." }, icon("card", 15), " Write it in Card Studio"),
           el("small", { class: "sub" }, x.card_written ? "Written by the pen " + fmtStamp(x.card_written) : "Not written yet"))),
@@ -432,6 +438,7 @@ function drawer() {
         kv([["Products", money(m.product)], ["Delivery", money(m.delivery)], ["Wire relay", money(m.relay)], ["Tax", money(m.tax)], ["Discount", m.discount && Number(m.discount) ? "-" + money(m.discount) : ""], ["Tip", money(m.tip)],
           ["Total", el("b", {}, money(o.total))], ["Paid by", x.payment], ["Coupon", x.coupon], ["Taken by", x.taken_by], ["Occasion", o.occasion]]),
         x.extras && kv(Object.entries(x.extras).filter(([k]) => !["To", "Delivery date", "Pickup date", "Sender phone", "Occasion"].includes(k)))),
+      ), el("div", { class: "pcol" },
       sec("Buyer", c ? [el("div", { class: "row" }, el("b", { class: "grow" }, c.name || "No name"), B(`${c.orders} order${c.orders === 1 ? "" : "s"} · ${money(c.spent)}`, () => openCustomer(c.id), "s q")),
         el("div", { class: "acts" }, c.phones.map(p => el("a", { class: "btn s q", href: "tel:" + p }, icon("phone", 15), " " + phoneNice(p))), c.emails.map(e => el("a", { class: "btn s q", href: "mailto:" + e }, e))), texts]
         : el("small", {}, x.buyer || "No buyer details", x.wire_no ? " · wire order " + x.wire_no : "", o.channel === "walkin" ? " (walk-in sales have no customer record)" : "")),
@@ -441,7 +448,7 @@ function drawer() {
         o.messages.length ? el("ul", { class: "tl" }, o.messages.map(g => el("li", {}, el("time", {}, fmtStamp(g.sent_at || g.send_after)), el("span", {}, MSG[g.template] || g.template, " · ", MSG_STATE[g.state] || g.state, g.channel ? " by " + g.channel : "")))) : null),
       sec("Notes and history", drawer.note, el("div", { class: "acts" }, B("Add note", () => drawer.note.value.trim() && act(o, "note", { text: drawer.note.value.trim() }).then(() => { drawer.note.value = ""; }), "s")),
         el("ul", { class: "tl" }, o.events.slice().reverse().map(e => el("li", {}, el("time", {}, fmtStamp(e.at)), el("span", {}, el("b", {}, EV[e.type] || e.type), e.note ? ": " + e.note : "", el("small", { class: "sub" }, " · " + [e.by, SRC[e.source] || e.source].filter(Boolean).join(", "))))))),
-      o.audit && o.audit.length ? sec("Who did what (owner only)", el("ul", { class: "tl" }, o.audit.map(a => el("li", {}, el("time", {}, fmtStamp(a.at)), el("span", {}, (a.actor || "Someone") + ": " + (ACT[a.action] || a.action)))))) : null)));
+      o.audit && o.audit.length ? sec("Who did what (owner only)", el("ul", { class: "tl" }, o.audit.map(a => el("li", {}, el("time", {}, fmtStamp(a.at)), el("span", {}, (a.actor || "Someone") + ": " + (ACT[a.action] || a.action)))))) : null))));
   if (mapNode) drawMap(mapNode, d && d.lat ? [{ lat: d.lat, lng: d.lng, label: (d.driver || "Driver").split(" ")[0] + " · " + fmtTime(d.located_at), cls: d.provider === "burq" ? "b" : "" }] : [], o.trail);
 }
 
