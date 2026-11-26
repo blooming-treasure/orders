@@ -34,6 +34,10 @@ const dayLabel = iso => !iso ? "No date" : iso === home.today ? "Today" : iso ==
 const chTag = o => el("span", { class: "tag " + o.channel }, CH[o.channel] || o.channel);
 const stPill = o => el("span", { class: "st " + o.status }, o.fulfil === "pickup" && o.status === "delivered" ? "Collected" : o.fulfil === "pickup" && o.status === "ready" ? "Ready for pickup" : ST[o.status]);
 const who = o => o.recipient && o.recipient.name || o.for || "";
+const LATE_HOUR = 14, CARD_STUDIO = "http://localhost:5070/";      // late alarm: a delivery for today still in the shop at 2pm (shop time)
+const shopHour = () => Number(new Date(home.now).toLocaleString("en-US", { timeZone: "America/New_York", hour: "numeric", hour12: false })) % 24;
+const notOut = o => o.fulfil === "delivery" && o.due_date === home.today && ["received", "preparing", "ready"].includes(o.status) && shopHour() >= LATE_HOUR;
+const cardNote = o => !o.card ? "" : o.card_written ? "card written ✓" : "card not written";
 
 // ------------------------------------------------------------------------------------------ data + actions
 async function call(fn, body) {
@@ -51,7 +55,8 @@ async function refresh() {
 async function act(o, action, arg = {}, quiet) {
   if (busy) return; busy = true; show();
   try {
-    const undo = action === "undo", r = undo ? await call("dash_undo", { p_order: o.id }) : await call("dash_action", { p_order: o.id, p_action: action, p_arg: { nonce: nonce(), ...arg } });
+    const undo = action === "undo", r = undo ? await call("dash_undo", { p_order: o.id }) : action === "burq_book" ? await call("dash_burq_book", { p_order: o.id, p_job: arg.job, p_quote: arg.quote })
+      : await call("dash_action", { p_order: o.id, p_action: action, p_arg: { nonce: nonce(), ...arg } });
     await Promise.all([refresh(), route.order && loadDetail()]);
     if (undo) toast(r.told ? `Undone: ${o.order}. The buyer was already sent a message about that step.` : "Undone: " + o.order, !!r.told);
     else quiet || toast("Saved: " + o.order, false, ["start", "ready", "out", "delivered", "problem", "delayed"].includes(action) && ["Undo", () => act(o, "undo")]);
@@ -80,10 +85,13 @@ function parseRoute() {
 function shell() {
   const nav = Object.entries(views).filter(([, v]) => isOwner() || !v.owner).map(([id, v]) => el("button", { class: "nav", type: "button", "data-v": id, onclick: () => go(id) }, icon(id, 20), el("span", {}, v.title)));
   const find = el("input", { type: "search", placeholder: "Search every order: name, phone, order number, address, card message", "aria-label": "Search orders", id: "find",
-    onkeydown: e => { if (e.key === "Enter" && e.target.value.trim()) { O.q = e.target.value.trim(); O.range = "all"; e.target.value = ""; mounted = ""; go("orders"); if (route.view === "orders") show(); } } });
+    oninput: e => { const q = e.target.value.trim(); clearTimeout(find.t); if (q.length >= 3) find.t = setTimeout(() => searchAll(q), 300); },      // results appear while typing, from the 3rd letter
+    onkeydown: e => { if (e.key === "Enter" && e.target.value.trim()) { clearTimeout(find.t); searchAll(e.target.value.trim()); } } });
+  const searchAll = q => { O.q = q; O.range = "all"; mounted = ""; if (route.view === "orders" && !route.order && !route.customer) show(); else go("orders"); };
   viewBox = el("div", { class: "view" }); drawerBox = el("div");
   app.replaceChildren(
-    el("nav", { class: "side", "aria-label": "Sections" }, el("div", { class: "brand" }, "Blooming Treasure", el("small", {}, "Orders")), nav, el("div", { class: "sp" }),
+    el("nav", { class: "side", "aria-label": "Sections" }, el("div", { class: "brand" }, "Blooming Treasure", el("small", {}, "Orders")), nav,
+      el("a", { class: "nav", href: CARD_STUDIO, target: "_blank", rel: "noopener noreferrer", title: "Opens the card writer. Works on the shop PC while Card Studio is open." }, icon("card", 20), el("span", {}, "Card Studio")), el("div", { class: "sp" }),
       el("div", { class: "me" }, home.me.name + " · " + (home.me.role === "florist" ? "staff" : home.me.role), el("br"), el("button", { type: "button", onclick: async () => await ask("Sign out on this device?", "Sign out") && signOut() }, "Sign out"))),
     el("main", {}, el("div", { class: "top" }, el("div", { class: "find" }, icon("search", 16), find), el("div", { class: "grow" }), el("span", { id: "mode" }), el("button", { class: "pill", id: "health", type: "button", onclick: systemBox })), viewBox),
     drawerBox);
@@ -98,7 +106,7 @@ function show() {
   parseRoute();
   for (const b of app.querySelectorAll(".nav")) {
     b.toggleAttribute("aria-current", b.dataset.v === route.view); if (b.dataset.v === route.view) b.setAttribute("aria-current", "page");
-    const n = b.dataset.v === "team" ? home.pending_devices : b.dataset.v === "today" ? home.orders.filter(o => open_(o) && (o.problem || o.issue)).length : 0;
+    const n = b.dataset.v === "team" ? home.pending_devices : b.dataset.v === "today" ? home.orders.filter(o => open_(o) && (o.problem || o.issue || notOut(o))).length : 0;
     const old = b.querySelector("b"); if (old) old.remove(); if (n) b.append(el("b", {}, n));
   }
   const h = health(), hp = document.getElementById("health");
@@ -144,15 +152,15 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 
 // ------------------------------------------------------------------------------------------ cards
 function card(o, slim) {
-  const d = o.delivery, step = nextStep(o), bad = o.problem || o.issue;
+  const d = o.delivery, step = nextStep(o), bad = o.problem || o.issue || notOut(o);
   if (slim) return el("div", { class: "tk slim", role: "button", tabindex: 0, onclick: () => openOrder(o.id) }, chTag(o), el("b", {}, o.arrangement || "Order"), el("small", {}, who(o) || o.buyer || ""));
   return el("div", { class: "tk" + (bad ? " bad" : ""), role: "button", tabindex: 0, onclick: () => openOrder(o.id), onkeydown: e => e.key === "Enter" && openOrder(o.id) },
     el("div", { class: "tags" }, chTag(o), o.fulfil === "pickup" && el("span", { class: "tag pk" }, "Pickup"), o.tone === "quiet" && el("span", { class: "tag q" }, "Sympathy"),
-      bad && el("span", { class: "tag b" }, o.problem === "delayed" ? "Running late" : "Could not deliver"), o.due_date && o.due_date < home.today && open_(o) && el("span", { class: "tag w" }, "Overdue"),
+      (o.problem || o.issue) && el("span", { class: "tag b" }, o.problem === "delayed" ? "Running late" : "Could not deliver"), notOut(o) && el("span", { class: "tag b" }, "Not out yet"), o.due_date && o.due_date < home.today && open_(o) && el("span", { class: "tag w" }, "Overdue"),
       el("span", { class: "when" }, [T.day === "today" && o.due_date === home.today ? "" : dayLabel(o.due_date), o.due_window].filter(Boolean).join(" · "))),
     el("b", {}, o.arrangement || "Order"),
     el("small", {}, [who(o) && "For " + who(o), [o.city, o.zip].filter(Boolean).join(" ")].filter(Boolean).join(" · ")),
-    el("small", {}, [o.order, o.buyer && "from " + o.buyer, o.card && "card", o.media ? o.media + " file" + (o.media > 1 ? "s" : "") : ""].filter(Boolean).join(" · ")),
+    el("small", {}, [o.order, o.buyer && "from " + o.buyer, cardNote(o), o.media ? o.media + " file" + (o.media > 1 ? "s" : "") : ""].filter(Boolean).join(" · ")),
     d && el("small", {}, d.provider === "burq" ? "Burq courier" + (d.driver ? ": " + d.driver.split(" ")[0] : "") + (d.eta && o.status === "out" ? " · arriving " + fmtTime(d.eta) : "") : "Driver: " + d.driver),
     o.burq && o.burq.state === "quoted" && el("small", {}, el("span", { class: "tag w" }, "Burq price waiting for your OK")),
     step && el("div", { class: "acts" }, B(step[0], () => act(o, step[1]), "p s")));
@@ -172,13 +180,15 @@ views.today = { title: "Today", mount(box) {
   const sales = home.sales ? Object.values(home.sales).reduce((a, b) => a + Number(b || 0), 0) : null;
   this.stats.replaceChildren(stat(n("received"), "To make"), stat(n("preparing"), "Being made"), stat(n("ready"), "Ready"), stat(n("out"), "On its way"), stat(done.length, "Done today"),
     stat(live.filter(o => o.due_date === addDays(t, 1)).length, "For tomorrow"), sales != null && stat(money(sales), "Sold today"));
-  const late = live.filter(o => o.due_date && o.due_date < t), trouble = live.filter(o => o.problem || o.issue), h = health(), quotes = live.filter(o => o.burq && o.burq.state === "quoted");
+  const stuck = live.filter(notOut), late = live.filter(o => o.due_date && o.due_date < t), trouble = live.filter(o => o.problem || o.issue), h = health(), quotes = live.filter(o => o.burq && o.burq.state === "quoted");
   const A = (text, fn, bad) => el("button", { type: "button", class: bad ? "bad" : "", onclick: fn }, text);
   this.attn.replaceChildren(...[
     h.late && A(`The shop PC has not sent orders for ${Math.round(Math.min(h.age("orders"), 999))} min. Is it on?`, systemBox, true),
     !h.late && h.hana && A("The Hana feed is behind: phone and walk-in orders may be missing.", systemBox),
     home.pending_devices > 0 && A(`${home.pending_devices} device${home.pending_devices > 1 ? "s" : ""} waiting for your approval`, () => go("team")),
     ...trouble.map(o => A(`${o.order}: ${o.problem === "delayed" ? "running late" : "could not be delivered"}`, () => openOrder(o.id), true)),
+    stuck.length > 0 && A(`It is past ${LATE_HOUR - 12}pm and ${stuck.length} of today's deliveries ${stuck.length === 1 ? "has" : "have"} not gone out: ` + stuck.slice(0, 5).map(o => who(o) || o.order).join(", ") + (stuck.length > 5 ? "…" : ""),
+      () => { T.day = "today"; T.ful = "delivery"; show(); }, true),
     late.length > 0 && A(`${late.length} overdue: ` + late.slice(0, 4).map(o => o.order).join(", ") + (late.length > 4 ? "…" : ""), () => { T.day = "today"; show(); }),
     ...quotes.map(o => A(`${o.order}: Burq price ${money(o.burq.quote && o.burq.quote.fee)} waiting for your OK`, () => openOrder(o.id)))].filter(Boolean));
   const cnt = id => live.filter(o => id === "today" ? due(o) : id === "tomorrow" ? o.due_date === addDays(t, 1) : o.due_date > addDays(t, 1)).length;
@@ -187,6 +197,33 @@ views.today = { title: "Today", mount(box) {
   const list = all.filter(o => (o.status === "delivered" ? T.day === "today" : inDay(o)) && (!T.ch || o.channel === T.ch) && (!T.ful || o.fulfil === T.ful));
   this.board.replaceChildren(...Object.entries(ST).slice(0, 5).map(([st, label]) => { const xs = list.filter(o => o.status === st);
     return el("section", { class: "col" }, el("h2", {}, st === "delivered" ? "Done today" : label, el("span", {}, xs.length)), xs.length ? xs.map(o => card(o, st === "delivered")) : el("div", { class: "empty" }, "Nothing here")); }));
+} };
+
+// ------------------------------------------------------------------------------------------ Prep sheet (what to make, on screen only)
+const P = { day: "today" };
+views.prep = { title: "Prep sheet", mount(box) {
+  this.ctl = el("div", { class: "row" }); this.sum = el("div", { class: "card" }); this.list = el("div", { class: "preps" });
+  box.append(el("h1", {}, "Prep sheet"), this.ctl, this.sum, this.list);
+}, update() {
+  const t = home.today, day = addDays(t, 1), isMake = o => ["received", "preparing"].includes(o.status);
+  const xs = home.orders.filter(o => o.status !== "cancelled" && (P.day === "today" ? (open_(o) ? !o.due_date || o.due_date <= t : true) : o.due_date === day));
+  const todo = xs.filter(isMake).sort((a, b) => (b.status === "preparing") - (a.status === "preparing")), made = xs.filter(o => !isMake(o));
+  const lines = o => o.items && o.items.length ? o.items : [{ name: o.arrangement || "Order", qty: 1 }];
+  const tally = {}; for (const o of todo) for (const it of lines(o)) tally[it.name] = (tally[it.name] || 0) + (Number(it.qty) || 1);
+  this.ctl.replaceChildren(chipRow([["today", "Today"], ["tomorrow", "Tomorrow"]], () => P.day, v => P.day = v),
+    el("span", { class: "sub" }, `${todo.length} to make · ${made.length} already made · ${todo.filter(o => o.card && !o.card_written).length} cards still to write`));
+  this.sum.replaceChildren(el("h2", {}, "Everything to make"), todo.length ? el("div", { class: "tags" }, Object.entries(tally).sort((a, b) => b[1] - a[1]).map(([name, n]) => el("span", { class: "tag" }, `${n} × ${name}`)))
+    : el("div", { class: "empty" }, P.day === "today" ? "Nothing left to make today." : "Nothing to make for tomorrow yet."));
+  const row = o => { const step = nextStep(o);
+    return el("div", { class: "card prep" + (o.status === "preparing" ? " on" : "") },
+      el("div", { class: "tags" }, chTag(o), stPill(o), o.fulfil === "pickup" && el("span", { class: "tag pk" }, "Pickup"), o.tone === "quiet" && el("span", { class: "tag q" }, "Sympathy"), notOut(o) && el("span", { class: "tag b" }, "Not out yet"),
+        el("span", { class: "when" }, [o.due_date !== t && P.day === "today" ? dayLabel(o.due_date) : "", o.due_window].filter(Boolean).join(" · ")),
+        el("span", { class: "grow" }), step && B(step[0], () => act(o, step[1]), "p s"), B("Open", () => openOrder(o.id), "q s")),
+      lines(o).map(it => el("b", {}, (Number(it.qty) > 1 ? it.qty + " × " : "") + it.name)),
+      el("small", {}, [o.order, who(o) && "for " + who(o), [o.city, o.zip].filter(Boolean).join(" ")].filter(Boolean).join(" · ")),
+      o.card_text && el("div", { class: "quote" }, o.card_text), o.card && el("small", { class: o.card_written ? "sub" : "tag w" }, o.card_written ? "Card written " + fmtTime(o.card_written) : "Card not written yet"),
+      o.instructions && el("small", {}, el("b", {}, "Instructions: "), o.instructions)); };
+  this.list.replaceChildren(...todo.map(row), made.length ? el("section", { class: "col" }, el("h2", {}, "Already made", el("span", {}, made.length)), made.map(o => card(o, true))) : "");
 } };
 
 // ------------------------------------------------------------------------------------------ Orders (search + history)
@@ -296,7 +333,7 @@ const canPlan = o => o.fulfil === "delivery" && ["received", "preparing", "ready
 views.deliveries = { title: "Deliveries", mount(box) {
   this.ctl = el("div", { class: "row" }); this.map = el("div", { class: "map" }); this.out = el("div", { class: "view", style: "padding:0" });
   box.append(el("h1", {}, "Deliveries"), this.ctl, el("div", { class: "grid2" }, this.out, el("div", { class: "card" }, el("h2", {}, "Where everyone is right now"), this.map,
-    el("p", { class: "sub" }, "Pink = a shop driver (while the driver page is open on a delivery). Blue = a Burq courier with the flowers. White = a stop still to do (website orders only: Hana orders have no map position)."))));
+    el("p", { class: "sub" }, "Pink = a shop driver (while the driver page is open on a delivery). Blue = a Burq courier with the flowers. White = a stop still to do."))));
 }, update() {
   const t = home.today, day = D.day === "today" ? t : addDays(t, 1);
   const xs = home.orders.filter(o => o.fulfil === "delivery" && o.status !== "cancelled" && (D.day === "today" ? (o.status === "delivered" || !o.due_date || o.due_date <= t) : o.due_date === day));
@@ -306,12 +343,13 @@ views.deliveries = { title: "Deliveries", mount(box) {
     el("b", {}, who(o) || o.order), el("small", {}, o.recipient ? [o.recipient.address, o.city, o.zip].filter(Boolean).join(", ") : "No address on this order"),
     el("small", {}, [o.arrangement, o.order].filter(Boolean).join(" · ")),
     o.delivery && o.delivery.provider === "burq" && el("small", {}, "Burq: " + (o.delivery.status || "").replace(/_/g, " ") + (o.delivery.eta && o.status === "out" ? " · arriving " + fmtTime(o.delivery.eta) : "")),
+    isOwner() && o.courier_cost != null && el("small", {}, "Burq charged " + money(o.courier_cost / 100)),
     canPlan(o) && el("div", { class: "acts" }, driverPick(o), burqLine(o, true)));
   const group = (title, list) => list.length ? el("section", { class: "col" }, el("h2", {}, title, el("span", {}, list.length)), list.map(row)) : null;
   const live = xs.filter(open_), none = live.filter(o => !o.delivery), mine = id => live.filter(o => o.delivery && o.delivery.provider === "own" && o.delivery.driver_id === id);
   this.out.replaceChildren(...[group("Needs a driver or a courier", none), ...home.drivers.map(d => group(d.name, mine(d.id))), group("Burq couriers", live.filter(o => o.delivery && o.delivery.provider === "burq")),
     group("Delivered", xs.filter(o => o.status === "delivered"))].filter(Boolean), xs.length ? null : el("div", { class: "card empty" }, "No deliveries for this day yet."));
-  // Website orders come with map coordinates (Shopify finds them); Hana orders do not, so only some stops can be pinned.
+  // Website orders come with map coordinates (Shopify finds them); Hana stops get theirs in loop/sync.py (add_map_points).
   drawMap(this.map, [...livePoints(), ...live.filter(o => o.recipient && o.recipient.lat).map(o => ({ lat: o.recipient.lat, lng: o.recipient.lng, label: (who(o) || o.order).split(" ")[0], cls: "stop" }))]);
 } };
 
@@ -324,10 +362,14 @@ function burqLine(o, compact) {
   if (b.state === "quote_wanted") return el("span", { class: "acts" }, el("small", {}, "Getting Burq's price…"), B("Cancel", () => act(o, "burq_cancel", {}, true), "q s"));
   if (b.state === "book_wanted") return el("small", {}, "Booking the courier…");
   if (b.state === "booked") return el("small", {}, "Burq courier booked.");
-  const q = b.quote || {};
-  return el("span", { class: "acts" }, test, el("b", {}, "Burq: " + money(q.fee)), q.provider && el("small", {}, "with " + q.provider), q.dropoff_eta && el("small", {}, "there by about " + fmtTime(q.dropoff_eta)),
-    B("Confirm booking", async () => await ask(`Book a Burq courier for ${o.order} at ${money(q.fee)}?` + (b.test ? "\n\nTEST MODE: no courier is booked, nothing is charged." : "\n\nThis books a real courier and Burq will charge the shop."), "Book it") && act(o, "burq_book", { job: b.id }, true), "p s"),
+  const q = b.quote || {}, opts = q.options && q.options.length ? q.options : [q];      // up to three couriers, cheapest first
+  if (compact) return el("span", { class: "acts" }, test, el("b", {}, (opts.length > 1 ? "Burq from " : "Burq: ") + money(opts[0].fee)), B(opts.length > 1 ? `Choose (${opts.length} prices)` : "See price", () => openOrder(o.id), "p s"),
     B("Cancel", () => act(o, "burq_cancel", {}, true), "q s"));
+  const book = x => async () => await ask(`Book ${x.provider || "a Burq courier"} for ${o.order} at ${money(x.fee)}?` + (b.test ? "\n\nTEST MODE: no courier is booked, nothing is charged." : "\n\nThis books a real courier and Burq will charge the shop."), "Book it")
+    && act(o, "burq_book", { job: b.id, quote: x.quote_id }, true);
+  return el("div", { class: "burq3" }, el("div", { class: "acts" }, test, el("b", {}, "Burq prices, cheapest first"), B("Cancel", () => act(o, "burq_cancel", {}, true), "q s")),
+    opts.map((x, i) => el("div", { class: "row" }, el("b", {}, money(x.fee)), el("span", { class: "grow" }, [x.provider, x.dropoff_eta && "there by about " + fmtTime(x.dropoff_eta)].filter(Boolean).join(" · ")),
+      B("Book this one", book(x), i ? "s" : "p s"))));
 }
 
 // ------------------------------------------------------------------------------------------ the order panel
@@ -374,10 +416,14 @@ function drawer() {
       o.fulfil === "pickup" && o.instructions && sec("Instructions", el("div", { class: "quote" }, o.instructions)),
       o.fulfil === "delivery" && o.status !== "cancelled" && sec("Delivery",
         d && kv([[d.provider === "burq" ? "Burq courier" : "Shop driver", d.driver || "not assigned yet"], ["Vehicle", d.vehicle], ["Status", (d.status || "").replace(/_/g, " ")], ["Arriving about", o.status === "out" ? fmtTime(d.eta) : ""],
-          safeUrl(d.tracking_url) && ["Burq tracking", el("a", { href: d.tracking_url, target: "_blank", rel: "noopener noreferrer" }, "open")]]),
+          safeUrl(d.tracking_url) && ["Burq tracking", el("a", { href: d.tracking_url, target: "_blank", rel: "noopener noreferrer" }, "open")],
+          ...(isOwner() && o.courier_cost != null ? [["Burq charged the shop", money(o.courier_cost / 100)], ["Customer paid for delivery", Number(m.delivery) ? money(m.delivery) : "nothing"],
+            ["Difference", (Number(m.delivery || 0) * 100 >= o.courier_cost ? "+" : "-") + money(Math.abs(Number(m.delivery || 0) - o.courier_cost / 100))]] : [])]),
         canPlan(o) && el("div", { class: "acts" }, driverPick(o)), canPlan(o) && burqLine(o), mapNode,
         o.deliveries.filter(y => safeUrl(y.proof_url)).map(y => el("a", { class: "btn s q", href: y.proof_url, target: "_blank", rel: "noopener noreferrer" }, "Burq's delivery photo"))),
-      x.card && sec(["Card message ", B("Copy", () => copyText(x.card, "Card message"), "s q")], el("div", { class: "quote" }, x.card)),
+      x.card && sec(["Card message ", B("Copy", () => copyText(x.card, "Card message"), "s q")], el("div", { class: "quote" }, x.card),
+        el("div", { class: "acts" }, el("a", { class: "btn s", href: CARD_STUDIO + "#find=" + encodeURIComponent(o.order), target: "_blank", rel: "noopener noreferrer", title: "Opens this card in Card Studio, ready to write on the right card. Works on the shop PC while Card Studio is open." }, icon("card", 15), " Write it in Card Studio"),
+          el("small", { class: "sub" }, x.card_written ? "Written by the pen " + fmtStamp(x.card_written) : "Not written yet"))),
       sec("Photos and videos", o.media_list.length ? el("div", { class: "tiles" }, o.media_list.map(mediaTile)) : el("small", { class: "sub" }, "Nothing added yet."), drawer.bar,
         el("div", { class: "acts" }, B([icon("camera", 15), " Arrangement photo"], () => upload("bloom"), "s", { title: "The buyer sees this on the tracking page, and it marks the order ready." }),
           B("Delivery proof", () => upload("proof"), "s q"), B("Other", () => upload("other"), "s q")),
