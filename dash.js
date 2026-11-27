@@ -136,7 +136,7 @@ function paintHealth() { const h = health(), hp = document.getElementById("healt
 function show() {
   if (!home) return;
   parseRoute();
-  const stay = mounted === route.view && [scrollX, scrollY, (app.querySelector(".cols") || {}).scrollLeft || 0];      // same screen: put the scroll back after the redraw
+  const stay = mounted === route.view && !document.documentElement.classList.contains("locked") && [scrollX, scrollY, (app.querySelector(".cols") || {}).scrollLeft || 0];      // same screen: put the scroll back after the redraw
   for (const b of app.querySelectorAll(".nav")) {
     b.toggleAttribute("aria-current", b.dataset.v === route.view); if (b.dataset.v === route.view) b.setAttribute("aria-current", "page");
     const n = b.dataset.v === "team" ? home.pending_devices : b.dataset.v === "chat" ? chats && chats.unread : b.dataset.v === "today" ? home.orders.filter(o => open_(o) && (o.problem || o.issue || notOut(o))).length : 0;
@@ -528,7 +528,7 @@ views.deliveries = { title: "Deliveries", mount(box) {
   const group = (title, list) => list.length ? el("section", { class: "col" }, el("h2", {}, title, el("span", {}, list.length)), list.map(row)) : null;
   const live = xs.filter(open_), none = live.filter(o => !o.delivery), mine = id => live.filter(o => o.delivery && o.delivery.provider === "own" && o.delivery.driver_id === id);
   this.out.replaceChildren(...[group("Needs a driver or a courier", none), ...home.drivers.map(d => group(d.name, mine(d.id))), group("Burq couriers", live.filter(o => o.delivery && o.delivery.provider === "burq")),
-    group("Delivered", xs.filter(o => o.status === "delivered"))].filter(Boolean), xs.length ? null : el("div", { class: "card empty" }, "No deliveries for this day yet."));
+    group("Delivered", xs.filter(o => o.status === "delivered")), !xs.length && el("div", { class: "card empty" }, "No deliveries for this day yet.")].filter(Boolean));
   // Website orders come with map coordinates (Shopify finds them); Hana stops get theirs in loop/sync.py (add_map_points).
   drawMap(this.map, [...livePoints(), ...live.filter(o => o.recipient && o.recipient.lat).map(o => ({ lat: o.recipient.lat, lng: o.recipient.lng, label: (who(o) || o.order).split(" ")[0], cls: "stop" }))]);
 } };

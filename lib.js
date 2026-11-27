@@ -6,6 +6,10 @@ const LOOP_URL = "https://vfphzezqnegvitnvqpes.supabase.co";
 const LOOP_KEY = "sb_publishable_ibhRhkM12PhBXl18dYrObQ_ZcFZ-NtB";   // public by design: it opens nothing by itself
 const PUBLIC = { dash: "https://blooming-treasure.github.io/orders/", driver: "https://blooming-treasure.github.io/deliveries/" };
 
+// Screens are built with `cond && node`: when cond is false the browser's own replaceChildren / append would print the
+// word "false" or "null" on the page (it did, on Deliveries). Make both skip empty values and accept lists.
+for (const m of ["replaceChildren", "append"]) { const f = Element.prototype[m];
+  Element.prototype[m] = function (...kids) { return f.apply(this, kids.flat(3).filter(k => k != null && k !== false)); }; }
 const el = (tag, attrs = {}, ...kids) => {
   const n = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
