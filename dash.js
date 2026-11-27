@@ -34,6 +34,8 @@ const dayLabel = iso => !iso ? "No date" : iso === home.today ? "Today" : iso ==
 const chTag = o => el("span", { class: "tag " + o.channel }, CH[o.channel] || o.channel);
 const stPill = o => el("span", { class: "st " + o.status }, o.fulfil === "pickup" && o.status === "delivered" ? "Collected" : o.fulfil === "pickup" && o.status === "ready" ? "Ready for pickup" : ST[o.status]);
 const who = o => o.recipient && o.recipient.name || o.for || "";
+// How an order is named in notices: the person (or the arrangement) plus the short order number, not an 11-digit Hana number.
+const label = o => (who(o) || o.arrangement || "Order") + " (" + shortNo(o) + ")";
 const LATE_HOUR = 14;      // late alarm: a delivery for today still in the shop at 2pm (shop time)
 const shopHour = () => Number(new Date(home.now).toLocaleString("en-US", { timeZone: "America/New_York", hour: "numeric", hour12: false })) % 24;
 const notOut = o => o.fulfil === "delivery" && o.due_date === home.today && ["received", "preparing", "ready"].includes(o.status) && shopHour() >= LATE_HOUR;
@@ -61,8 +63,8 @@ async function call(fn, body) {
   catch (e) { if (e.code === "LP403" || e.code === "42501") { home = null; gate(e.code === "LP403" ? "pending" : "gone"); } throw e; }
 }
 let seen = null;
-async function refresh() {
-  const [h, c] = await Promise.all([call("dash_home"), call("dash_chats").catch(() => null)]);
+async function refresh(pre) {      // pre = answers already fetched (at start-up)
+  const [h, c] = pre || await Promise.all([call("dash_home"), call("dash_chats").catch(() => null)]);
   home = h;
   if (c) { if (chats && c.unread > chats.unread && route.view !== "chat") toast("New text from a customer", false, ["Open", () => go("chat")]); chats = c; }
   const fresh = seen ? home.orders.filter(o => !seen.has(o.id) && open_(o)) : [];      // orders that arrived since the last look
@@ -77,8 +79,9 @@ async function act(o, action, arg = {}, quiet) {
     const undo = action === "undo", r = undo ? await call("dash_undo", { p_order: o.id }) : action === "burq_book" ? await call("dash_burq_book", { p_order: o.id, p_job: arg.job, p_quote: arg.quote })
       : await call("dash_action", { p_order: o.id, p_action: action, p_arg: { nonce: nonce(), ...arg } });
     await Promise.all([refresh(), route.order && loadDetail()]);
-    if (undo) toast(r.told ? `Undone: ${o.order}. The buyer was already sent a message about that step.` : "Undone: " + o.order, !!r.told);
-    else quiet || toast("Saved: " + o.order, false, ["start", "ready", "out", "delivered", "problem", "delayed"].includes(action) && ["Undo", () => act(o, "undo")]);
+    if (detail) detail.line = feedLine(detail.id);      // both are fresh now
+    if (undo) toast(r.told ? `Undone: ${label(o)}. The buyer was already sent a message about that step.` : "Undone: " + label(o), !!r.told);
+    else quiet || toast("Saved: " + label(o), false, ["start", "ready", "out", "delivered", "problem", "delayed"].includes(action) && ["Undo", () => act(o, "undo")]);
   }
   catch (e) { toast("Not saved: " + e.message, true); }
   finally { busy = false; show(); }
@@ -95,13 +98,16 @@ function nextStep(o) {
 
 // ------------------------------------------------------------------------------------------ shell + routes
 function go(view, extra = "") { location.hash = "#/" + view + extra; }
-const openOrder = id => go(route.view, "/o/" + id), openCustomer = id => go(route.view, "/c/" + id);
-function closeDrawer() { go(route.view); }
+// Opening a popup adds a step to the browser history; closing it steps back, so the Back button never re-opens a closed popup.
+const openOrder = id => { drawer.pushed = true; go(route.view, "/o/" + id); }, openCustomer = id => { drawer.pushed = true; go(route.view, "/c/" + id); };
+function closeDrawer() { if (drawer.pushed && (route.order || route.customer)) history.back(); else go(route.view); }
 function parseRoute() {
   const p = location.hash.replace(/^#\/?/, "").split("/");
   route = { view: views[p[0]] && (isOwner() || !views[p[0]].owner) ? p[0] : "today", order: p[1] === "o" ? p[2] : null, customer: p[1] === "c" ? p[2] : null };
 }
-const PHONE = matchMedia("(max-width:860px)");
+const PHONE = matchMedia("(max-width:860px)"), NARROW = matchMedia("(max-width:1199px)");      // phone layout; too narrow for the five-column board
+const findHint = () => PHONE.matches ? "Search orders" : "Search orders: name, phone, number, address, card";
+for (const m of [PHONE, NARROW]) m.addEventListener("change", () => { if (!home) return; const f = document.getElementById("find"); if (f) f.placeholder = findHint(); show(); });      // phone turned, window resized
 addEventListener("click", e => {       // a tap anywhere else closes the phone's "More" sheet
   const s = document.querySelector(".side.open"); if (s && !e.target.closest(".morebtn")) s.classList.remove("open"); });
 function shell() {
@@ -110,7 +116,7 @@ function shell() {
   const PRIMARY = ["today", "chat", "orders", "deliveries"];
   const navs = Object.entries(views).filter(([, v]) => isOwner() || !v.owner).map(([id, v], i) => [id, el("button", { class: "nav", type: "button", "data-v": id, style: "order:" + i, onclick: () => go(id) }, icon(id, 20), el("span", {}, v.title))]);
   const pick = main => navs.filter(([id]) => PRIMARY.includes(id) === main).map(x => x[1]);
-  const find = el("input", { type: "search", placeholder: PHONE.matches ? "Search orders" : "Search every order: name, phone, order number, address, card message", "aria-label": "Search orders", id: "find",
+  const find = el("input", { type: "search", placeholder: findHint(), "aria-label": "Search every order by name, phone, order number, address or card message", id: "find",
     oninput: e => { const q = e.target.value.trim(); clearTimeout(find.t); if (q.length >= 3) find.t = setTimeout(() => searchAll(q), 300);
       else if (!q && O.q && route.view === "orders") { O.q = ""; O.range = "30"; mounted = ""; show(); } },      // box emptied: back to the normal list      // results appear while typing, from the 3rd letter
     onkeydown: e => { if (e.key === "Enter" && e.target.value.trim()) { clearTimeout(find.t); searchAll(e.target.value.trim()); } } });
@@ -128,7 +134,7 @@ function shell() {
     drawerBox);
 }
 function health() {
-  const age = k => home.beats[k] ? (new Date(home.now) - new Date(home.beats[k].at)) / 60000 : 1e9, hour = new Date().getHours();
+  const age = k => home.beats[k] ? (new Date(home.now) - new Date(home.beats[k].at)) / 60000 : 1e9, hour = shopHour();
   const late = age("orders") > 6, hana = hour >= 7 && hour < 21 && (age("hana") > 12 || (home.beats.hana && home.beats.hana.info.ok === false));
   return { late, hana, age, cls: late ? "bad" : hana ? "warn" : "", text: late ? "Shop PC is not sending orders" : hana ? "Hana feed is behind" : "Up to date" };
 }
@@ -164,25 +170,30 @@ function gate(state) {
 }
 async function start() {
   if (!readLink(false)) return gate("none");
+  // The orders are asked for at the same moment as the sign-in check: one wait instead of two. On a device that is
+  // not approved (or brand new) the early answer is just an error; it is thrown away and nothing is shown.
+  const early = Promise.all([rpc("dash_home"), rpc("dash_chats").catch(() => null)]).catch(() => null);
   const s = await hello();
   if (s !== "approved") return gate(s);
-  try { await refresh(); } catch (e) { return home || gate("offline"); }
+  try { await refresh(await early); } catch (e) { return home || gate("offline"); }
   mounted = ""; shell(); show();
 }
 addEventListener("hashchange", () => { if (/^#(k=|[\w-]{20,}$)/.test(location.hash)) return start();   // a personal link opened in a tab that is already open
+  if (!/\/[oc]\//.test(location.hash)) drawer.pushed = false;
   if (home) { if (!location.hash.includes("/o/")) detail = null; if (!location.hash.includes("/c/")) cust = null; show(); } });
 addEventListener("keydown", e => {
   if (e.key === "Escape") { const m = document.querySelector(".lightbox,.modal"); if (m) m.remove(); else if (route.order || route.customer) closeDrawer(); }
   if (e.key === "/" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); document.getElementById("find").focus(); }
 });
+addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.matches && e.target.matches("[role=button], tr[tabindex]")) { e.preventDefault(); e.target.click(); } });
 const typing = () => /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && document.activeElement.id !== "find";
 // What is on screen, as text: a refresh that brings nothing new must not redraw (a redraw under a finger stops the
 // scroll and can move the page, which felt like the phone app "getting stuck").
-const snap = () => JSON.stringify([home && [home.orders, home.sales, home.pending_devices, home.mode, home.today, home.drivers], chats, detail]);
+const snap = () => JSON.stringify([home && [home.orders, home.sales, home.pending_devices, home.mode, home.today, home.drivers], chats, detail && { ...detail, readAt: 0 }]);
 async function tick() {
   if (!home || document.visibilityState !== "visible" || busy) return;
   const before = snap();
-  try { await refresh(); if (route.order && !typing()) await loadDetail(); } catch (e) { return; }
+  try { await refresh(); if (route.order && !typing() && detailStale()) await loadDetail(); } catch (e) { return; }
   if (typing()) return;
   if (snap() === before) return paintHealth();
   show();
@@ -195,8 +206,8 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 // ------------------------------------------------------------------------------------------ cards
 function card(o, slim) {
   const d = o.delivery, step = nextStep(o), bad = o.problem || o.issue || notOut(o);
-  if (slim) return el("div", { class: "tk slim", role: "button", tabindex: 0, onclick: () => openOrder(o.id) }, chTag(o), el("b", {}, o.arrangement || "Order"), el("small", {}, who(o) || o.buyer || ""));
-  return el("div", { class: "tk" + (bad ? " bad" : ""), role: "button", tabindex: 0, onclick: () => openOrder(o.id), onkeydown: e => e.key === "Enter" && openOrder(o.id) },
+  if (slim) return el("div", { class: "tk slim", role: "button", tabindex: 0, onclick: () => openOrder(o.id) }, chTag(o), el("b", {}, o.arrangement || "Order"), el("small", {}, [who(o) || o.buyer, o.fulfil === "pickup" && "pickup"].filter(Boolean).join(" · ")));
+  return el("div", { class: "tk" + (bad ? " bad" : ""), role: "button", tabindex: 0, onclick: () => openOrder(o.id) },
     el("div", { class: "tags" }, chTag(o), o.fulfil === "pickup" && el("span", { class: "tag pk" }, "Pickup"), o.tone === "quiet" && el("span", { class: "tag q" }, "Sympathy"), o.banner && el("span", { class: "tag bn" }, "Banner"),
       (o.problem || o.issue) && el("span", { class: "tag b" }, o.problem === "delayed" ? "Running late" : "Could not deliver"), notOut(o) && el("span", { class: "tag b" }, "Not out yet"), o.due_date && o.due_date < home.today && open_(o) && el("span", { class: "tag w" }, "Overdue"),
       el("span", { class: "when" }, [(T.day === "today" && o.due_date === home.today) || isDate(T.day) ? "" : dayLabel(o.due_date), o.due_window].filter(Boolean).join(" · "))),
@@ -215,7 +226,9 @@ const T = { day: "today", ch: "", ful: "", rows: [], got: "" };
 const isDate = v => /^\d{4}-\d\d-\d\d$/.test(v);
 async function loadDay() {
   const d = T.day; if (!isDate(d)) return;
-  try { const r = await call("dash_orders", { p_q: { by: "due", from: d, to: d, limit: 200 } }); if (T.day !== d) return; T.rows = r.rows; T.got = d; }
+  try { const r = await call("dash_orders", { p_q: { by: "due", from: d, to: d, limit: 200 } }), sig = JSON.stringify(r.rows); if (T.day !== d) return;
+    if (T.got === d && T.sig === sig) return;      // nothing new: no redraw under a finger
+    T.rows = r.rows; T.got = d; T.sig = sig; }
   catch (e) { toast(e.message, true); }
   if (route.view === "today") views.today.update();
 }
@@ -258,24 +271,30 @@ views.today = { title: "Today", mount(box) {
 }, rest(t, all, live, inDay, picked, due) {
   const stuck = live.filter(notOut), late = live.filter(o => o.due_date && o.due_date < t), trouble = live.filter(o => o.problem || o.issue), h = health(), quotes = live.filter(o => o.burq && o.burq.state === "quoted");
   const A = (text, fn, bad) => el("button", { type: "button", class: bad ? "bad" : "", onclick: fn }, text);
-  this.attn.replaceChildren(...[
+  const notes = [
     h.late && A(`The shop PC has not sent orders for ${Math.round(Math.min(h.age("orders"), 999))} min. Is it on?`, systemBox, true),
     !h.late && h.hana && A("The Hana feed is behind: phone and walk-in orders may be missing.", systemBox),
     home.pending_devices > 0 && A(`${home.pending_devices} device${home.pending_devices > 1 ? "s" : ""} waiting for your approval`, () => go("team")),
-    ...trouble.map(o => A(`${o.order}: ${o.problem === "delayed" ? "running late" : "could not be delivered"}`, () => openOrder(o.id), true)),
+    ...trouble.map(o => A(`${label(o)}: ${o.problem === "delayed" ? "running late" : "could not be delivered"}`, () => openOrder(o.id), true)),
     stuck.length > 0 && A(`It is past ${LATE_HOUR - 12}pm and ${stuck.length} of today's deliveries ${stuck.length === 1 ? "has" : "have"} not gone out: ` + stuck.slice(0, 5).map(o => who(o) || o.order).join(", ") + (stuck.length > 5 ? "…" : ""),
       () => { T.day = "today"; T.ful = "delivery"; show(); }, true),
-    late.length > 0 && A(`${late.length} overdue: ` + late.slice(0, 4).map(o => o.order).join(", ") + (late.length > 4 ? "…" : ""), () => { T.day = "today"; show(); }),
-    ...quotes.map(o => A(`${o.order}: Burq price ${money(o.burq.quote && o.burq.quote.fee)} waiting for your OK`, () => openOrder(o.id)))].filter(Boolean));
+    late.length > 0 && A(`${late.length} overdue: ` + late.slice(0, 4).map(label).join(", ") + (late.length > 4 ? "…" : ""), () => { T.day = "today"; show(); }),
+    ...quotes.map(o => A(`${label(o)}: Burq price ${money(o.burq.quote && o.burq.quote.fee)} waiting for your OK`, () => openOrder(o.id)))].filter(Boolean);
+  // Phones: the two most urgent notices, the rest behind one button, so the orders stay near the top of the screen.
+  notes.sort((a, b) => (b.className === "bad") - (a.className === "bad"));
+  const fold = PHONE.matches && notes.length > 3 && !T.allNotes;
+  this.attn.replaceChildren(...(fold ? notes.slice(0, 2) : notes), notes.length > 3 && PHONE.matches && el("button", { type: "button", class: "moren", "aria-expanded": String(!fold), onclick: () => { T.allNotes = !T.allNotes; show(); } }, fold ? `+ ${notes.length - 2} more` : "Show fewer"));
   const cnt = id => live.filter(o => id === "today" ? due(o) : id === "tomorrow" ? o.due_date === addDays(t, 1) : o.due_date > addDays(t, 1)).length;
   const days = [["today", `Today (${cnt("today")})`], ["tomorrow", `Tomorrow (${cnt("tomorrow")})`], ["later", `Later (${cnt("later")})`]];
   const list = all.filter(o => (o.status === "delivered" ? T.day === "today" || picked : inDay(o)) && (!T.ch || o.channel === T.ch) && (!T.ful || o.fulfil === T.ful));
-  const stages = Object.entries(ST).slice(0, 5), phone = PHONE.matches;
-  this.seg.hidden = !phone; this.stats.hidden = phone;
+  const stages = Object.entries(ST).slice(0, 5), phone = PHONE.matches, narrow = NARROW.matches;
+  this.seg.hidden = !narrow; this.stats.hidden = narrow; this.sold.hidden = !narrow;
   if (!phone) {
     this.days.replaceChildren(...chipRow(days, () => T.day, v => T.day = v).childNodes);
     this.filters.hidden = false;
     this.filters.replaceChildren(chipRow([["", "All"], ...Object.entries(CH)], () => T.ch, v => T.ch = v), chipRow([["", "Both"], ["delivery", "Delivery"], ["pickup", "Pickup"]], () => T.ful, v => T.ful = v));
+  }
+  if (!narrow) {
     this.board.className = "cols";
     this.board.replaceChildren(...stages.map(([st, label]) => { const xs = list.filter(o => o.status === st);
       return el("section", { class: "col" }, el("h2", {}, st === "delivered" ? (T.day === "today" ? "Done today" : "Done") : label, el("span", {}, xs.length)), xs.length ? xs.map(o => card(o, st === "delivered")) : el("div", { class: "empty" }, "Nothing here")); }));
@@ -283,21 +302,22 @@ views.today = { title: "Today", mount(box) {
   }
   // Phone: the day is one small menu, the filters hide behind one button, the five stages are one bar that is also the
   // column picker, and the chosen stage's orders fill the rest of the screen as one list (no sideways board).
+  // Tablets and small laptops (up to 1199px) keep the chips but use the same stage bar + list.
   const used = (T.ch ? 1 : 0) + (T.ful ? 1 : 0);
-  this.days.replaceChildren(select(picked ? [...days, [picked, fmtDate(picked)]] : days, T.day, v => { T.day = v; show(); }, "Day"),
+  if (phone) this.days.replaceChildren(select(picked ? [...days, [picked, fmtDate(picked)]] : days, T.day, v => { T.day = v; show(); }, "Day"),
     el("button", { class: "chip", type: "button", "aria-pressed": String(!!(T.showF || used)), onclick: () => { T.showF = !T.showF; show(); } }, used ? `Filters (${used})` : "Filters"));
-  this.filters.hidden = !(T.showF || used);
-  this.filters.replaceChildren(
+  if (phone) this.filters.hidden = !(T.showF || used);
+  if (phone) this.filters.replaceChildren(
     select([["", "All order types"], ...Object.entries(CH)], T.ch, v => { T.ch = v; show(); }, "Order type"),
     select([["", "Delivery + pickup"], ["delivery", "Delivery only"], ["pickup", "Pickup only"]], T.ful, v => { T.ful = v; show(); }, "Delivery or pickup"));
   const by = st => list.filter(o => o.status === st);
   if (!T.colSet || !T.col) T.col = (stages.find(([st]) => st !== "delivered" && by(st).length) || stages.find(([st]) => by(st).length) || stages[0])[0];     // until a stage is tapped: the first one with work in it
   const SHORT = { received: "To make", preparing: "Making", ready: "Ready", out: "On way", delivered: "Done" };
-  this.seg.replaceChildren(...stages.map(([st]) => el("button", { type: "button", role: "tab", "aria-selected": String(T.col === st), onclick: () => { T.col = st; T.colSet = true; show(); } },
-    el("b", {}, by(st).length), el("span", {}, SHORT[st]))));
+  this.seg.replaceChildren(...stages.map(([st, full]) => el("button", { type: "button", role: "tab", "aria-selected": String(T.col === st), "aria-label": `${full}: ${by(st).length}`, onclick: () => { T.col = st; T.colSet = true; show(); } },
+    el("b", {}, by(st).length), el("span", {}, phone ? SHORT[st] : full))));
   const xs = by(T.col);
   this.board.className = "plist";
-  this.board.replaceChildren(...(xs.length ? xs.map(o => card(o, T.col === "delivered")) : [el("div", { class: "empty" }, `Nothing ${T.col === "delivered" ? "done yet" : "in " + ST[T.col].toLowerCase()}${T.day === "today" ? " today" : ""}.`)]));
+  this.board.replaceChildren(...(xs.length ? xs.map(o => card(o, T.col === "delivered")) : [el("div", { class: "empty" }, ({ received: "Nothing to make", preparing: "Nothing being made", ready: "Nothing ready", out: "Nothing on its way", delivered: "Nothing done yet" })[T.col] + (T.day === "today" ? " today." : "."))]));
 } };
 
 // ------------------------------------------------------------------------------------------ Prep sheet (what to make, on screen only)
@@ -313,14 +333,14 @@ views.prep = { title: "Prep sheet", mount(box) {
   const tally = {}; for (const o of todo) for (const it of lines(o)) tally[it.name] = (tally[it.name] || 0) + (Number(it.qty) || 1);
   this.ctl.replaceChildren(chipRow([["today", "Today"], ["tomorrow", "Tomorrow"]], () => P.day, v => P.day = v),
     el("span", { class: "sub" }, `${todo.length} to make · ${made.length} already made · ${todo.filter(o => o.card && !o.card_written).length} cards still to write`));
-  this.sum.replaceChildren(el("h2", {}, "Everything to make"), todo.length ? el("div", { class: "tags" }, Object.entries(tally).sort((a, b) => b[1] - a[1]).map(([name, n]) => el("span", { class: "tag" }, `${n} × ${name}`)))
+  this.sum.replaceChildren(el("h2", {}, "Everything to make"), todo.length ? el("div", { class: "tags wraps" }, Object.entries(tally).sort((a, b) => b[1] - a[1]).map(([name, n]) => el("span", { class: "tag" }, `${n} × ${name}`)))
     : el("div", { class: "empty" }, P.day === "today" ? "Nothing left to make today." : "Nothing to make for tomorrow yet."));
   const row = o => { const step = nextStep(o);
     return el("div", { class: "card prep" + (o.status === "preparing" ? " on" : "") },
       el("div", { class: "tags" }, chTag(o), stPill(o), o.fulfil === "pickup" && el("span", { class: "tag pk" }, "Pickup"), o.tone === "quiet" && el("span", { class: "tag q" }, "Sympathy"),
         o.banner && el("span", { class: "tag bn" }, o.banner.printed ? "Banner printed ✓" : "Banner: " + (o.banner.text || "see notes")), notOut(o) && el("span", { class: "tag b" }, "Not out yet"),
         el("span", { class: "when" }, [o.due_date !== t && P.day === "today" ? dayLabel(o.due_date) : "", o.due_window].filter(Boolean).join(" · ")),
-        el("span", { class: "grow" }), step && B(step[0], () => act(o, step[1]), "p s"), B("Open", () => openOrder(o.id), "q s")),
+        el("span", { class: "grow" }), el("span", { class: "acts" }, step && B(step[0], () => act(o, step[1]), "p s"), B("Open", () => openOrder(o.id), "q s"))),
       lines(o).map(it => el("b", {}, (Number(it.qty) > 1 ? it.qty + " × " : "") + it.name)),
       el("small", {}, [o.order, who(o) && "for " + who(o), [o.city, o.zip].filter(Boolean).join(" ")].filter(Boolean).join(" · ")),
       o.card_text && el("div", { class: "quote" }, o.card_text), o.card && el("small", { class: o.card_written ? "sub" : "tag w" }, o.card_written ? "Card written " + fmtTime(o.card_written) : "Card not written yet"),
@@ -341,17 +361,24 @@ function openChat(phone) {
   X.phone = phone; X.thread = null; X.files = [];
   if (route.view === "chat" && !route.order && !route.customer) { views.chat.update(); loadThread().catch(e => toast(e.message, true)); } else go("chat");
 }
-setInterval(() => { if (home && route.view === "chat" && document.visibilityState === "visible" && !X.busy) {
-  call("dash_chats").then(c => { chats = c; views.chat.update(); }).catch(() => {}); loadThread().catch(() => {}); } }, 5000);
+setInterval(async () => {       // the Texts screen looks for new texts every 5 seconds, and redraws only when there is something new
+  if (!(home && route.view === "chat" && document.visibilityState === "visible" && !X.busy)) return;
+  const before = JSON.stringify([chats, X.thread]), ph = X.phone;
+  try { const [c, t] = await Promise.all([call("dash_chats"), ph ? call("dash_chat", { p_phone: ph }) : null]); chats = c; if (t && t.phone === X.phone) X.thread = t; } catch (e) { return; }
+  if (route.view === "chat" && JSON.stringify([chats, X.thread]) !== before) show();
+}, 5000);
 views.chat = { title: "Texts", mount(box) {
   this.key = ""; this.note = el("p", { class: "sub" }); this.list = el("div", { class: "threads" }); this.head = el("div", { class: "chead" }); this.msgs = el("div", { class: "msgs" }); this.chosen = el("div", { class: "acts" });
-  this.text = el("textarea", { class: "in grow", rows: 2, placeholder: "Type a text. Enter sends, Shift+Enter makes a new line.", "aria-label": "Text to send", onkeydown: e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); this.send(); } } });
+  // Desktop: Enter sends. Phones: Enter makes a new line and only the Send button sends (no half-written text goes out by accident).
+  this.text = el("textarea", { class: "in grow", rows: 2, "aria-label": "Text to send", onkeydown: e => { if (e.key === "Enter" && !e.shiftKey && !PHONE.matches) { e.preventDefault(); this.send(); } } });
   this.photos = el("input", { type: "file", accept: "image/*", multiple: true, hidden: true, onchange: () => { X.files = X.files.concat([...this.photos.files]).slice(0, 5); this.photos.value = ""; this.update(); } });
   this.sendBtn = el("button", { class: "btn p", type: "button", onclick: () => this.send() }, "Send");
-  this.bar = el("div", { class: "composer" }, this.chosen, el("div", { class: "row" }, el("button", { class: "btn q", type: "button", title: "Add up to 5 pictures", onclick: () => this.photos.click() }, icon("camera", 16), " Picture"), this.text, this.sendBtn), this.photos);
-  const num = el("input", { class: "in", type: "tel", placeholder: "Open a number, e.g. 443 555 0123", "aria-label": "Phone number",
-    onkeydown: e => { if (e.key !== "Enter") return; const d = e.target.value.replace(/\D/g, "").replace(/^1(?=\d{10}$)/, ""); if (d.length !== 10) return toast("Type the 10-digit mobile number", true); e.target.value = ""; openChat("+1" + d); } });
-  box.append(el("h1", {}, "Texts"), this.note, el("div", { class: "chat" }, el("div", { class: "tcol" }, num, this.list), el("div", { class: "pane" }, this.head, this.msgs, this.bar)));
+  this.bar = el("div", { class: "composer" }, this.chosen, el("div", { class: "row" }, el("button", { class: "btn q picbtn", type: "button", title: "Add up to 5 pictures", "aria-label": "Add pictures", onclick: () => this.photos.click() }, icon("camera", 16), el("span", {}, " Picture")), this.text, this.sendBtn), this.photos);
+  const openNum = () => { const d = num.value.replace(/\D/g, "").replace(/^1(?=\d{10}$)/, ""); if (d.length !== 10) return toast("Type the 10-digit mobile number", true); num.value = ""; openChat("+1" + d); };
+  const num = el("input", { class: "in grow", type: "tel", placeholder: "Text a number, e.g. 443 555 0123", "aria-label": "Mobile number to text", onkeydown: e => e.key === "Enter" && openNum() });
+  this.h1 = el("h1", {}, "Texts");
+  this.box = el("div", { class: "chat" }, el("div", { class: "tcol" }, el("div", { class: "row numrow" }, num, el("button", { class: "btn q", type: "button", onclick: openNum }, "Open")), this.list), el("div", { class: "pane" }, this.head, this.msgs, this.bar));
+  box.append(this.h1, this.note, this.box);
   if (X.phone) loadThread().catch(e => toast(e.message, true));
 }, async send() {
   const body = this.text.value.trim();
@@ -366,6 +393,9 @@ views.chat = { title: "Texts", mount(box) {
   X.busy = false; this.sendBtn.disabled = false; this.sendBtn.textContent = "Send"; this.update();
 }, update() {
   if (!this.list) return;
+  const full = !!X.phone && PHONE.matches;      // phones: the open conversation takes the whole screen
+  this.box.classList.toggle("open", full); this.h1.hidden = this.note.hidden = full;
+  this.text.placeholder = PHONE.matches ? "Type a text" : "Type a text. Enter sends, Shift+Enter makes a new line.";
   const live = home.beats.chat && (new Date(home.now) - new Date(home.beats.chat.at)) < 5 * 60000;
   this.note.textContent = chats && chats.number ? `Customers text the shop at ${phoneNice(chats.number)}. ` + (live ? "Texts arrive here within seconds." : "The shop PC is not carrying texts right now: is it on?")
     : "Texting is not connected yet (the Twilio number is still being set up). Nothing can be sent or received.";
@@ -373,11 +403,12 @@ views.chat = { title: "Texts", mount(box) {
   this.list.replaceChildren(...(ts.length ? ts.map(t => el("button", { class: "thread" + (t.phone === X.phone ? " on" : ""), type: "button", onclick: () => openChat(t.phone) },
     el("b", {}, t.name || phoneNice(t.phone)), t.unread ? el("i", {}, t.unread) : el("time", {}, ago(t.last_at)), el("small", {}, (t.last_dir === "out" ? "You: " : "") + t.last_body)))
     : [el("div", { class: "empty" }, "No texts yet.")]));
-  this.bar.hidden = !X.phone;
+  this.bar.hidden = !X.phone || !!(X.thread && X.thread.phone === X.phone && X.thread.stopped);      // a number that replied STOP cannot be texted: no typing box
   this.chosen.replaceChildren(...X.files.map((f, i) => el("span", { class: "tag" }, f.name.slice(0, 24), " ", el("button", { type: "button", class: "x", "aria-label": "Remove picture", onclick: () => { X.files.splice(i, 1); this.update(); } }, "×"))));
   const t = X.thread;
   if (!X.phone) { this.head.replaceChildren(el("span", { class: "sub" }, "Pick a conversation on the left, or type a number to open one.")); this.msgs.replaceChildren(); this.key = ""; return; }
-  this.head.replaceChildren(el("b", {}, (t && t.name) || phoneNice(X.phone)), t && t.name ? el("small", { class: "sub" }, phoneNice(X.phone)) : "",
+  this.head.replaceChildren(PHONE.matches && el("button", { class: "btn s q", type: "button", onclick: () => { X.phone = ""; X.thread = null; X.files = []; show(); } }, icon("back", 15), " All texts"),
+    el("b", {}, (t && t.name) || phoneNice(X.phone)), t && t.name ? el("small", { class: "sub" }, phoneNice(X.phone)) : "",
     el("a", { class: "btn s q", href: "tel:" + X.phone }, icon("phone", 15), " Call"), t && t.customer_id ? B("Customer", () => openCustomer(t.customer_id), "s q") : "",
     ...(t ? t.orders.map(o => B(`${o.order} · ${ST[o.status] || o.status}`, () => openOrder(o.id), "s q", { title: [o.arrangement, dayLabel(o.due_date)].filter(Boolean).join(" · ") })) : []),
     t && t.stopped ? el("span", { class: "tag b" }, "Replied STOP: cannot be texted") : t && !t.can_text ? el("span", { class: "tag w" }, "Has not texted the shop or agreed to texts yet") : "");
@@ -423,10 +454,13 @@ function orderList(rows, withDay) {       // phones
       (o.problem || o.issue) && el("span", { class: "tag b" }, o.problem === "delayed" ? "Late" : "Not delivered"),
       el("i", {}, [shortNo(o), [o.city, o.zip].filter(Boolean).join(" ")].filter(Boolean).join(" · "))))));
 }
+// One phone row: a bold first line with something at its right end, a quieter second line, an optional third.
+const prow = (cls, onclick, l1, r1, l2, r2, l3) => el(onclick ? "button" : "div", { class: "orow " + cls, type: onclick && "button", onclick },
+  el("span", { class: "l1" }, el("b", {}, l1), el("i", {}, r1)), el("span", { class: "l2" }, el("span", {}, l2), el("i", {}, r2)), l3 && el("span", { class: "l3t" }, l3));
 function orderTable(rows, withDay = true) {
   if (PHONE.matches) return orderList(rows, withDay);
   return el("div", { class: "wrap" }, el("table", { class: "tbl" }, el("thead", {}, el("tr", {}, ["Due", "Order", "For", "Arrangement", "Status", "Total"].map((h, i) => el("th", { class: i === 5 ? "num" : "" }, h)))),
-    el("tbody", {}, rows.map(o => el("tr", { tabindex: 0, onclick: () => openOrder(o.id), onkeydown: e => e.key === "Enter" && openOrder(o.id) },
+    el("tbody", {}, rows.map(o => el("tr", { tabindex: 0, onclick: () => openOrder(o.id) },
       el("td", {}, withDay ? dayLabel(o.due_date) : "", el("small", {}, o.due_window || "")),
       el("td", {}, el("div", { class: "tags" }, chTag(o), o.fulfil === "pickup" && el("span", { class: "tag pk" }, "Pickup")), el("small", {}, o.order)),
       el("td", {}, who(o) || "—", el("small", {}, [[o.city, o.zip].filter(Boolean).join(" "), o.buyer && "from " + o.buyer].filter(Boolean).join(" · "))),
@@ -440,7 +474,7 @@ views.orders = { title: "Orders", mount(box) {
   this.out = el("div", { class: "view", style: "padding:0" });
   const more = el("div", { class: "ofilters" });
   // phones: the search box at the top of the screen is the search; this one and the menus fold away behind "Filters"
-  box.append(el("div", { class: "headline" }, el("h1", {}, "Orders"), el("button", { class: "chip fbtn", type: "button", onclick: e => { e.currentTarget.setAttribute("aria-pressed", String(more.classList.toggle("open"))); } }, "Filters")),
+  box.append(el("div", { class: "headline" }, el("h1", {}, "Orders"), el("button", { class: "chip fbtn", type: "button", "aria-pressed": "false", onclick: e => { e.currentTarget.setAttribute("aria-pressed", String(more.classList.toggle("open"))); } }, "Filters")),
     el("div", { class: "row obar" }, q), more, this.out);
   more.append(
     select([["", "Every channel"], ...Object.entries(CH)], O.channel, v => { O.channel = v; re(); }, "Channel"),
@@ -545,7 +579,7 @@ function burqLine(o, compact) {
   const q = b.quote || {}, opts = q.options && q.options.length ? q.options : [q];      // up to three couriers, cheapest first
   if (compact) return el("span", { class: "acts" }, test, el("b", {}, (opts.length > 1 ? "Burq from " : "Burq: ") + money(opts[0].fee)), B(opts.length > 1 ? `Choose (${opts.length} prices)` : "See price", () => openOrder(o.id), "p s"),
     B("Cancel", () => act(o, "burq_cancel", {}, true), "q s"));
-  const book = x => async () => await ask(`Book ${x.provider || "a Burq courier"} for ${o.order} at ${money(x.fee)}?` + (b.test ? "\n\nTEST MODE: no courier is booked, nothing is charged." : "\n\nThis books a real courier and Burq will charge the shop."), "Book it")
+  const book = x => async () => await ask(`Book ${x.provider || "a Burq courier"} for ${label(o)} at ${money(x.fee)}?` + (b.test ? "\n\nTEST MODE: no courier is booked, nothing is charged." : "\n\nThis books a real courier and Burq will charge the shop."), "Book it")
     && act(o, "burq_book", { job: b.id, quote: x.quote_id }, true);
   return el("div", { class: "burq3" }, el("div", { class: "acts" }, test, el("b", {}, "Burq prices, cheapest first"), B("Cancel", () => act(o, "burq_cancel", {}, true), "q s")),
     opts.map((x, i) => el("div", { class: "row" }, el("b", {}, money(x.fee)), el("span", { class: "grow" }, [x.provider, x.dropoff_eta && "there by about " + fmtTime(x.dropoff_eta)].filter(Boolean).join(" · ")),
@@ -553,13 +587,20 @@ function burqLine(o, compact) {
 }
 
 // ------------------------------------------------------------------------------------------ the order panel
-async function loadDetail() { if (route.order) { const d = await call("dash_order", { p_order: route.order }); if (route.order === d.id) detail = d; } }
+const feedLine = id => JSON.stringify((home && home.orders.find(o => o.id === id)) || null);
+async function loadDetail() { if (route.order) { const d = await call("dash_order", { p_order: route.order }); if (route.order === d.id) { detail = d; detail.readAt = Date.now(); detail.line = feedLine(d.id); } } }
+// Every read of an order is written to the activity log, so the open popup is not re-read with every 15-second refresh:
+// only when its line in the feed changed (status, driver, Burq, files...) or a minute has passed (notes from others).
+const detailStale = () => !detail || detail.id !== route.order || detail.line !== feedLine(route.order) || Date.now() - detail.readAt > 60000;
 function drawer() {
   const id = route.order || route.customer || "", same = !!id && drawerBox.dataset.open === id, parts = ".drawer .body, .drawer .pcol";
   const tops = same ? [...drawerBox.querySelectorAll(parts)].map(e => e.scrollTop) : [];
   drawDrawer();
   drawerBox.dataset.open = drawerBox.firstChild ? id : "";
   if (same) drawerBox.querySelectorAll(parts).forEach((e, i) => { if (tops[i]) e.scrollTop = tops[i]; });
+  const x = drawerBox.querySelector(".x");
+  if (!id) drawer.focused = "";
+  else if (x && drawer.focused !== id) { drawer.focused = id; x.focus({ preventScroll: true }); }
   // Phones (the popup fills the screen): the page behind must not scroll instead of the popup. Locking the page
   // drops its scroll position, so it is noted when the popup opens and put back when it closes.
   const root = document.documentElement, was = root.classList.contains("locked"), now = !!drawerBox.firstChild;
@@ -607,7 +648,7 @@ function drawDrawer() {
     : el("a", { class: "pic none", ...picLink }, el("small", { class: "sub" }, web ? "This product has no picture on the website. Click to open it there."
       : sent ? "No picture came with this order. Click to open the link the sender included." : "No picture came with this order (Hana sends text only). Click to search for what it looks like."));
   const extras = x.extras && kv(Object.entries(x.extras).filter(([k]) => !["To", "Delivery date", "Pickup date", "Sender phone", "Occasion"].includes(k)));     // Vase, Notes, Fulfillment, Delivery time...
-  drawerBox.replaceChildren(el("div", { class: "scrim", onclick: closeDrawer }), el("aside", { class: "drawer wide", "aria-label": "Order " + o.order },
+  drawerBox.replaceChildren(el("div", { class: "scrim", onclick: closeDrawer }), el("aside", { class: "drawer wide", role: "dialog", "aria-modal": "true", "aria-label": "Order " + o.order },
     el("header", {}, el("div", { class: "row" }, el("h2", {}, o.arrangement || "Order"), el("button", { class: "x", type: "button", "aria-label": "Close", onclick: closeDrawer }, icon("close", 20))),
       el("div", { class: "tags" }, chTag(o), stPill(o), o.fulfil === "pickup" && el("span", { class: "tag pk" }, "Pickup"), o.tone === "quiet" && el("span", { class: "tag q" }, "Sympathy: quiet wording"),
         (o.problem || o.issue) && el("span", { class: "tag b" }, o.problem === "delayed" ? "Running late" : "Could not deliver"), x.hana_status === "Rejected" && el("span", { class: "tag b" }, "Rejected in Hana"),
@@ -622,7 +663,7 @@ function drawDrawer() {
       o.fulfil === "pickup" && sec("Pickup", o.instructions && el("div", { class: "quote" }, o.instructions), extras),
       o.fulfil === "delivery" && o.status !== "cancelled" && sec("Delivery",
         d && kv([[d.provider === "burq" ? "Burq courier" : "Shop driver", d.driver || "not assigned yet"], ["Vehicle", d.vehicle], ["Status", (d.status || "").replace(/_/g, " ")], ["Arriving about", o.status === "out" ? fmtTime(d.eta) : ""],
-          safeUrl(d.tracking_url) && ["Burq tracking", el("a", { href: d.tracking_url, target: "_blank", rel: "noopener noreferrer" }, "open")],
+          safeUrl(d.tracking_url) && ["Burq tracking", el("a", { class: "btn s q", href: d.tracking_url, target: "_blank", rel: "noopener noreferrer" }, "Open")],
           ...(isOwner() && o.courier_cost != null ? [["Burq charged the shop", money(o.courier_cost / 100)], ["Customer paid for delivery", Number(m.delivery) ? money(m.delivery) : "nothing"],
             ["Difference", (Number(m.delivery || 0) * 100 >= o.courier_cost ? "+" : "-") + money(Math.abs(Number(m.delivery || 0) - o.courier_cost / 100))]] : [])]),
         canPlan(o) && el("div", { class: "acts" }, driverPick(o)), canPlan(o) && burqLine(o), mapNode,
@@ -674,8 +715,10 @@ views.customers = { title: "Customers", mount(box) {
   loadCustomers();
 }, update() {
   this.out.replaceChildren(el("div", { class: "sub" }, `${C.total} customer${C.total === 1 ? "" : "s"} · ${C.repeat} ordered more than once`),
-    C.rows.length ? el("div", { class: "wrap" }, el("table", { class: "tbl" }, el("thead", {}, el("tr", {}, ["Customer", "Contact", "Orders", "Spent", "Last order"].map((h, i) => el("th", { class: i === 2 || i === 3 ? "num" : "" }, h)))),
-      el("tbody", {}, C.rows.map(c => el("tr", { tabindex: 0, onclick: () => openCustomer(c.id), onkeydown: e => e.key === "Enter" && openCustomer(c.id) },
+    C.rows.length && PHONE.matches ? el("div", { class: "olist" }, C.rows.map(c => prow("crow", () => openCustomer(c.id), c.name || "No name", money(c.spent),
+      [phoneNice(c.phone), c.email].filter(Boolean).join(" · ") || "No contact details", `${c.orders} order${c.orders === 1 ? "" : "s"} · ${fmtDate(c.last)}`, c.sms && "Texts OK")))
+    : C.rows.length ? el("div", { class: "wrap" }, el("table", { class: "tbl" }, el("thead", {}, el("tr", {}, ["Customer", "Contact", "Orders", "Spent", "Last order"].map((h, i) => el("th", { class: i === 2 || i === 3 ? "num" : "" }, h)))),
+      el("tbody", {}, C.rows.map(c => el("tr", { tabindex: 0, onclick: () => openCustomer(c.id) },
         el("td", {}, c.name || "No name", c.sms && el("small", {}, "texts OK")), el("td", {}, phoneNice(c.phone), el("small", {}, c.email || "")),
         el("td", { class: "num" }, c.orders), el("td", { class: "num" }, money(c.spent)), el("td", {}, fmtDate(c.last))))))) : el("div", { class: "card empty" }, "No customers match."),
     C.rows.length < C.total && el("div", { class: "row" }, B("Show more", () => loadCustomers(true), "q")));
@@ -688,7 +731,7 @@ function customerDrawer() {
   }
   const c = cust, live = c.orders.filter(o => o.status !== "cancelled"), spent = live.reduce((a, o) => a + Number(o.total || 0), 0);
   const sec = (title, ...kids) => el("section", { class: "sec" }, el("h3", {}, title), kids);
-  drawerBox.replaceChildren(el("div", { class: "scrim", onclick: closeDrawer }), el("aside", { class: "drawer", "aria-label": "Customer" },
+  drawerBox.replaceChildren(el("div", { class: "scrim", onclick: closeDrawer }), el("aside", { class: "drawer", role: "dialog", "aria-modal": "true", "aria-label": "Customer " + (c.name || "") },
     el("header", {}, el("div", { class: "row" }, el("h2", {}, c.name || "Customer"), el("button", { class: "x", type: "button", "aria-label": "Close", onclick: closeDrawer }, icon("close", 20))),
       el("div", { class: "stats" }, [[live.length, "Orders"], [money(spent), "Spent"], [live.length ? money(spent / live.length) : "", "Average"], [fmtDate(c.since), "First seen"]].map(([v, l]) => el("div", { class: "stat" }, el("b", { style: "font-size:1.15rem" }, v), el("span", {}, l))))),
     el("div", { class: "body" },
@@ -712,6 +755,8 @@ views.messages = { title: "Messages", mount(box) {
 update() {
   this.ctl.replaceChildren(chipRow([["", "All"], ...Object.entries(MSG_STATE).filter(([k]) => k !== "held")], () => M.state, v => { M.state = v; this.load(); }));
   this.out.replaceChildren(!M.rows ? el("div", { class: "center" }, "Loading…") : !M.rows.length ? el("div", { class: "card empty" }, "No messages.") :
+    PHONE.matches ? el("div", { class: "olist" }, M.rows.map(g => prow("mrow", () => openOrder(g.order_id), MSG[g.template] || g.template, MSG_STATE[g.state] || g.state,
+      [g.buyer, g.order].filter(Boolean).join(" · "), fmtStamp(g.sent_at || g.send_after), g.error))) :
     el("div", { class: "wrap" }, el("table", { class: "tbl" }, el("thead", {}, el("tr", {}, ["When", "Message", "Buyer", "Order", "State"].map(h => el("th", {}, h)))),
       el("tbody", {}, M.rows.map(g => el("tr", { tabindex: 0, onclick: () => openOrder(g.order_id) }, el("td", {}, fmtStamp(g.sent_at || g.send_after)), el("td", {}, MSG[g.template] || g.template),
         el("td", {}, g.buyer || "—"), el("td", {}, el("span", { class: "tag " + g.order_channel }, CH[g.order_channel]), " " + g.order), el("td", {}, MSG_STATE[g.state] || g.state, g.error && el("small", {}, g.error))))))));
@@ -753,9 +798,15 @@ update() {
 // One in-page question with a clear yes and a way back (before anything that books, removes or signs out).
 function ask(text, yes) {
   return new Promise(ok => { const m = modal("Please confirm", el("p", { style: "white-space:pre-line;margin:0" }, text),
-    el("div", { class: "acts" }, B(yes, () => { m.remove(); ok(true); }, "p"), B("No, go back", () => { m.remove(); ok(false); }, "q"))); });
+    el("div", { class: "acts" }, B(yes, () => { ok(true); m.remove(); }, "p"), B("No, go back", () => m.remove(), "q")));
+    m.onclose = () => ok(false); });       // closed with Escape or a tap outside = no
 }
-function modal(title, ...kids) { const m = el("div", { class: "modal", onclick: e => e.target === m && m.remove() }, el("div", {}, el("h2", {}, title), kids)); document.body.append(m); return m; }
+function modal(title, ...kids) {
+  const back = document.activeElement, inner = el("div", { tabindex: -1 }, el("h2", {}, title), kids);
+  const m = el("div", { class: "modal", role: "dialog", "aria-modal": "true", "aria-label": title, onclick: e => e.target === m && m.remove() }, inner), gone = m.remove.bind(m);
+  m.remove = () => { if (!m.isConnected) return; gone(); m.onclose && m.onclose(); if (back && back.isConnected) back.focus({ preventScroll: true }); };      // focus goes back to where it was
+  document.body.append(m); inner.focus({ preventScroll: true }); return m;
+}
 function qrCanvas(text) {
   const q = qrcode(0, "M"); q.addData(text); q.make();
   const n = q.getModuleCount(), c = el("canvas", { class: "qr", width: n + 8, height: n + 8, role: "img", "aria-label": "QR code of the link" }), g = c.getContext("2d");
@@ -763,10 +814,14 @@ function qrCanvas(text) {
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) g.fillRect(x + 4, y + 4, 1, 1);
   return c;
 }
-function showLink(name, role, secret) {
+// The QR drawing code (56 KB) is only needed here, so it is fetched the first time a link is shown, not on every start.
+let qrLib;
+const loadQr = () => qrLib = qrLib || new Promise((ok, bad) => { const s = el("script", { src: "vendor/qrcode.js" }); s.onload = ok; s.onerror = () => { qrLib = null; bad(); }; document.head.append(s); });
+async function showLink(name, role, secret) {
+  try { await loadQr(); } catch (e) { /* no code then: the link can still be copied */ }
   const links = [role !== "driver" && ["Dashboard", PUBLIC.dash + "#k=" + secret], role !== "florist" && ["Driver page (phone)", PUBLIC.driver + "#k=" + secret]].filter(Boolean);
   modal(`${name}'s personal link`, el("p", { class: "sub" }, "This is shown once. Let them scan the code with their phone camera, or send them the link privately. The first device they open it on is approved by itself (within 14 days); any other device will wait for your OK here."),
-    links.map(([label, url]) => [el("b", {}, label), qrCanvas(url), el("div", { class: "acts" }, B("Copy link", () => copyText(url, "Link"), "s")) ]),
+    links.map(([label, url]) => [el("b", {}, label), window.qrcode ? qrCanvas(url) : el("small", { class: "sub" }, "The code could not be drawn. Use Copy link instead."), el("div", { class: "acts" }, B("Copy link", () => copyText(url, "Link"), "s")) ]),
     el("div", { class: "acts" }, B("Done", e => e.target.closest(".modal").remove(), "p")));
 }
 async function teamDo(action, arg, ok) {
@@ -787,14 +842,14 @@ views.team = { title: "Team", owner: true, mount(box) {
 }, update() {
   if (!team) return this.out.replaceChildren(el("div", { class: "center" }, "Loading…"));
   const roleName = { owner: "Owner", florist: "Staff", driver: "Driver" };
-  this.out.replaceChildren(...team.map(p => el("div", { class: "card", style: p.active ? "" : "opacity:.6" },
+  this.out.replaceChildren(...team.map(p => el("div", { class: "card" + (p.active ? "" : " off") },
     el("div", { class: "row" }, el("b", { class: "grow", style: "font-size:1.05rem" }, p.name), el("span", { class: "tag" + (p.role === "owner" ? " w" : "") }, roleName[p.role]), !p.active && el("span", { class: "tag b" }, "Switched off")),
     el("small", { class: "sub" }, "Last active " + ago(p.last_seen) + (p.today ? ` · ${p.today} deliveries today` : "") + (p.pos ? ` · last seen on the road ${ago(p.pos.at)}` : "")),
-    p.devices.length ? p.devices.map(d => el("div", { class: "row", style: "border-top:1px solid var(--line);padding-top:7px" },
+    p.devices.length ? p.devices.map(d => el("div", { class: "row dev", style: "border-top:1px solid var(--line);padding-top:7px" },
       el("span", { class: "grow" }, d.label || "Device", el("small", { class: "sub", style: "display:block" }, `added ${fmtDate(d.created_at)} · used ${ago(d.last_seen)}` + (d.ip ? ` · ${d.ip}` : ""))),
       el("span", { class: "tag " + (d.status === "approved" ? "" : d.status === "pending" ? "w" : "b") }, d.status === "pending" ? "Waiting" : d.status),
       d.status !== "approved" && B("Approve", () => teamDo("device", { id: d.id, status: "approved" }), "s p"), d.status !== "blocked" && B("Block", () => teamDo("device", { id: d.id, status: "blocked" }), "s d"),
-      B("Remove", async () => await ask("Remove this device? It will have to ask again.", "Remove") && teamDo("device", { id: d.id, status: "remove" }), "s q"))) : el("small", { class: "sub" }, "No device has opened this link yet."),
+      B("Remove", async () => await ask("Remove this device? It will have to ask again.", "Remove") && teamDo("device", { id: d.id, status: "remove" }), "s q"))) : el("div", { class: "sub" }, "No device has opened this link yet."),
     p.id !== home.me.id && el("div", { class: "acts", style: "margin-top:8px" },
       B(p.active ? "Switch off" : "Switch on", async () => (!p.active || await ask(`Switch ${p.name} off? Their link stops working at once.`, "Switch off")) && teamDo("active", { id: p.id, active: !p.active }), "s " + (p.active ? "d" : "")),
       B("New link", async () => { if (!await ask(`Make a new link for ${p.name}? The old link and all their devices stop working.`, "Make a new link")) return; const s = randomSecret(24);
@@ -814,11 +869,14 @@ views.activity = { title: "Activity", owner: true, mount(box) {
 }, controls() {
   this.ctl.replaceChildren(select([["", "Everyone"], ...(team || []).map(p => [p.id, p.name])], A.staff, v => { A.staff = v; loadActivity(); }, "Person"),
     select([["", "Everything"], ["order.", "Order changes"], ["driver.", "Driver actions"], ["media.", "Photos and videos"], ["team.", "Team changes"], ["device.", "Sign-ins and devices"], ["burq.", "Burq"], ["orders.", "Searches and exports"]], A.action, v => { A.action = v; loadActivity(); }, "Kind"),
-    el("label", { class: "row" }, el("input", { type: "checkbox", checked: A.views, onchange: e => { A.views = e.target.checked; loadActivity(); } }), "Also show who opened which order or customer"));
+    el("label", { class: "row check" }, el("input", { type: "checkbox", checked: A.views, onchange: e => { A.views = e.target.checked; loadActivity(); } }), "Also show who opened which order or customer"));
 }, update() {
-  this.out.replaceChildren(!A.rows.length ? el("div", { class: "card empty" }, "Nothing yet.") : el("div", { class: "wrap" }, el("table", { class: "tbl" }, el("thead", {}, el("tr", {}, ["When", "Who", "What", "Order", "Device"].map(h => el("th", {}, h)))),
-    el("tbody", {}, A.rows.map(a => el("tr", { style: a.order_id ? "" : "cursor:default", onclick: () => a.order_id && openOrder(a.order_id) }, el("td", {}, fmtStamp(a.at)), el("td", {}, a.actor || "—"),
-      el("td", {}, ACT[a.action] || a.action, el("small", {}, [a.detail.q && `“${a.detail.q}”`, a.detail.text, a.detail.label, a.detail.kind, a.detail.name, a.detail.status, a.detail.fee && money(a.detail.fee), a.detail.error].filter(Boolean).join(" · "))),
+  const more = a => [a.detail.q && `“${a.detail.q}”`, a.detail.text, a.detail.label, a.detail.kind, a.detail.name, a.detail.status, a.detail.fee && money(a.detail.fee), a.detail.error].filter(Boolean).join(" · ");
+  this.out.replaceChildren(!A.rows.length ? el("div", { class: "card empty" }, "Nothing yet.") : PHONE.matches ? el("div", { class: "olist" }, A.rows.map(a => prow("arow", a.order_id && (() => openOrder(a.order_id)), ACT[a.action] || a.action, "",
+      [a.actor, a.order].filter(Boolean).join(" · ") || "—", fmtStamp(a.at), [...new Set([more(a), a.device, a.ip].filter(Boolean))].join(" · ")))) :
+    el("div", { class: "wrap" }, el("table", { class: "tbl" }, el("thead", {}, el("tr", {}, ["When", "Who", "What", "Order", "Device"].map(h => el("th", {}, h)))),
+    el("tbody", {}, A.rows.map(a => el("tr", { style: a.order_id ? "" : "cursor:default", tabindex: a.order_id ? 0 : null, onclick: () => a.order_id && openOrder(a.order_id) }, el("td", {}, fmtStamp(a.at)), el("td", {}, a.actor || "—"),
+      el("td", {}, ACT[a.action] || a.action, el("small", {}, more(a))),
       el("td", {}, a.order || ""), el("td", {}, a.device || "", el("small", {}, a.ip || ""))))))),
     A.more && el("div", { class: "row", style: "margin-top:10px" }, B("Show more", () => loadActivity(true), "q")));
 } };
