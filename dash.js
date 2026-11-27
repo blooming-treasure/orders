@@ -111,7 +111,8 @@ function shell() {
   const navs = Object.entries(views).filter(([, v]) => isOwner() || !v.owner).map(([id, v], i) => [id, el("button", { class: "nav", type: "button", "data-v": id, style: "order:" + i, onclick: () => go(id) }, icon(id, 20), el("span", {}, v.title))]);
   const pick = main => navs.filter(([id]) => PRIMARY.includes(id) === main).map(x => x[1]);
   const find = el("input", { type: "search", placeholder: PHONE.matches ? "Search orders" : "Search every order: name, phone, order number, address, card message", "aria-label": "Search orders", id: "find",
-    oninput: e => { const q = e.target.value.trim(); clearTimeout(find.t); if (q.length >= 3) find.t = setTimeout(() => searchAll(q), 300); },      // results appear while typing, from the 3rd letter
+    oninput: e => { const q = e.target.value.trim(); clearTimeout(find.t); if (q.length >= 3) find.t = setTimeout(() => searchAll(q), 300);
+      else if (!q && O.q && route.view === "orders") { O.q = ""; O.range = "30"; mounted = ""; show(); } },      // box emptied: back to the normal list      // results appear while typing, from the 3rd letter
     onkeydown: e => { if (e.key === "Enter" && e.target.value.trim()) { clearTimeout(find.t); searchAll(e.target.value.trim()); } } });
   const searchAll = q => { O.q = q; O.range = "all"; mounted = ""; if (route.view === "orders" && !route.order && !route.customer) show(); else go("orders"); };
   viewBox = el("div", { class: "view" }); drawerBox = el("div");
@@ -131,9 +132,11 @@ function health() {
   const late = age("orders") > 6, hana = hour >= 7 && hour < 21 && (age("hana") > 12 || (home.beats.hana && home.beats.hana.info.ok === false));
   return { late, hana, age, cls: late ? "bad" : hana ? "warn" : "", text: late ? "Shop PC is not sending orders" : hana ? "Hana feed is behind" : "Up to date" };
 }
+function paintHealth() { const h = health(), hp = document.getElementById("health"); if (hp) { hp.className = "pill " + h.cls; hp.textContent = h.text; } }
 function show() {
   if (!home) return;
   parseRoute();
+  const stay = mounted === route.view && [scrollX, scrollY, (app.querySelector(".cols") || {}).scrollLeft || 0];      // same screen: put the scroll back after the redraw
   for (const b of app.querySelectorAll(".nav")) {
     b.toggleAttribute("aria-current", b.dataset.v === route.view); if (b.dataset.v === route.view) b.setAttribute("aria-current", "page");
     const n = b.dataset.v === "team" ? home.pending_devices : b.dataset.v === "chat" ? chats && chats.unread : b.dataset.v === "today" ? home.orders.filter(o => open_(o) && (o.problem || o.issue || notOut(o))).length : 0;
@@ -142,12 +145,12 @@ function show() {
   const mb = app.querySelector(".morebtn");
   if (mb) { const hid = [...app.querySelectorAll(".more .nav b")].reduce((a, x) => a + (Number(x.textContent) || 0), 0), old = mb.querySelector("b");
     if (old) old.remove(); if (hid) mb.append(el("b", {}, hid)); mb.classList.toggle("cur", !!app.querySelector(".more .nav[aria-current]")); }
-  const h = health(), hp = document.getElementById("health");
-  hp.className = "pill " + h.cls; hp.textContent = h.text;
+  paintHealth();
   document.getElementById("mode").replaceChildren(home.mode !== "live" ? el("span", { class: "pill note hide-m", title: "Customers are not being emailed or texted yet." }, "Record-only: customers are not messaged") : "");
   if (mounted !== route.view) { viewBox.replaceChildren(); mounted = route.view; views[mounted].mount(viewBox); scrollTo(0, 0); }
   views[mounted].update();
   drawer();
+  if (stay) { const c = app.querySelector(".cols"); if (c && stay[2]) c.scrollLeft = stay[2]; if (scrollY !== stay[1]) scrollTo(stay[0], stay[1]); }
 }
 function gate(state) {
   clearInterval(gate.t);
@@ -173,10 +176,16 @@ addEventListener("keydown", e => {
   if (e.key === "/" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); document.getElementById("find").focus(); }
 });
 const typing = () => /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && document.activeElement.id !== "find";
+// What is on screen, as text: a refresh that brings nothing new must not redraw (a redraw under a finger stops the
+// scroll and can move the page, which felt like the phone app "getting stuck").
+const snap = () => JSON.stringify([home && [home.orders, home.sales, home.pending_devices, home.mode, home.today, home.drivers], chats, detail]);
 async function tick() {
   if (!home || document.visibilityState !== "visible" || busy) return;
+  const before = snap();
   try { await refresh(); if (route.order && !typing()) await loadDetail(); } catch (e) { return; }
-  if (!typing()) show();
+  if (typing()) return;
+  if (snap() === before) return paintHealth();
+  show();
 }
 setInterval(tick, 15000);
 const waiting = o => o && o.burq && ["quote_wanted", "book_wanted"].includes(o.burq.state);
@@ -193,7 +202,7 @@ function card(o, slim) {
       el("span", { class: "when" }, [(T.day === "today" && o.due_date === home.today) || isDate(T.day) ? "" : dayLabel(o.due_date), o.due_window].filter(Boolean).join(" · "))),
     el("b", {}, o.arrangement || "Order"),
     el("small", {}, [who(o) && "For " + who(o), [o.city, o.zip].filter(Boolean).join(" ")].filter(Boolean).join(" · ")),
-    el("small", {}, [o.order, o.buyer && "from " + o.buyer, cardNote(o), bannerNote(o), o.media ? o.media + " file" + (o.media > 1 ? "s" : "") : ""].filter(Boolean).join(" · ")),
+    el("small", {}, [PHONE.matches ? shortNo(o) : o.order, o.buyer && !(PHONE.matches && o.channel === "wire") && "from " + o.buyer, cardNote(o), bannerNote(o), o.media ? o.media + " file" + (o.media > 1 ? "s" : "") : ""].filter(Boolean).join(" · ")),
     d && el("small", {}, d.provider === "burq" ? "Burq courier" + (d.driver ? ": " + d.driver.split(" ")[0] : "") + (d.eta && o.status === "out" ? " · arriving " + fmtTime(d.eta) : "") : "Driver: " + d.driver),
     o.burq && o.burq.state === "quoted" && el("small", {}, el("span", { class: "tag w" }, "Burq price waiting for your OK")),
     step && el("div", { class: "acts" }, B(step[0], () => act(o, step[1]), "p s")));
@@ -224,8 +233,9 @@ views.today = { title: "Today", mount(box) {
   this.pick = el("input", { type: "date", "aria-label": "Pick any day", onchange: e => pickDay(e.target.value), onclick: e => { try { e.target.showPicker(); } catch (x) { /* older browsers open it themselves */ } } });
   this.pickText = el("span", {}, "Pick a day");
   this.pickChip = el("label", { class: "chip daypick", title: "Pick any day" }, icon("today", 14), this.pickText, this.pick);
-  this.ctl = el("div", { class: "row" }, this.days, this.pickChip, el("div", { class: "grow" }), this.filters);
-  box.append(this.h1, this.stats, this.attn, this.ctl, this.board);
+  this.ctl = el("div", { class: "row tctl" }, this.days, this.pickChip, el("div", { class: "grow" }), this.filters);
+  this.sold = el("span", { class: "sold" }); this.seg = el("div", { class: "seg", role: "tablist", "aria-label": "Order stage" });
+  box.append(el("div", { class: "headline" }, this.h1, this.sold), this.stats, this.attn, this.ctl, this.seg, this.board);
 }, update() {
   const t = home.today, picked = isDate(T.day) ? T.day : "", here = new Set(home.orders.map(o => o.id));
   const all = !picked ? home.orders : [...home.orders.filter(o => o.due_date === picked), ...(T.got === picked ? T.rows.filter(o => !here.has(o.id) && o.status !== "cancelled") : [])];
@@ -235,7 +245,10 @@ views.today = { title: "Today", mount(box) {
   const stat = (v, label, cls) => el("div", { class: "stat" + (cls ? " " + cls : "") }, el("b", {}, v), el("span", {}, label));
   const sales = home.sales ? Object.values(home.sales).reduce((a, b) => a + Number(b || 0), 0) : null;
   const long = iso => new Date(iso + "T12:00:00").toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", ...(iso.slice(0, 4) !== t.slice(0, 4) && { year: "numeric" }) });
-  this.h1.textContent = picked ? long(picked) + (picked === addDays(t, -1) ? " (yesterday)" : "") : T.day === "tomorrow" ? "Tomorrow · " + long(addDays(t, 1)) : T.day === "later" ? "After tomorrow" : long(t);
+  const phone = PHONE.matches;
+  this.h1.textContent = phone ? (picked ? fmtDate(picked) : T.day === "tomorrow" ? "Tomorrow, " + fmtDate(addDays(t, 1)) : T.day === "later" ? "After tomorrow" : "Today, " + fmtDate(t))
+    : picked ? long(picked) + (picked === addDays(t, -1) ? " (yesterday)" : "") : T.day === "tomorrow" ? "Tomorrow · " + long(addDays(t, 1)) : T.day === "later" ? "After tomorrow" : long(t);
+  this.sold.textContent = T.day === "today" && sales != null ? money(sales) + " sold" : "";
   if (document.activeElement !== this.pick) this.pick.value = picked;
   this.pickChip.classList.toggle("on", !!picked); this.pickText.textContent = picked ? fmtDate(picked) : "Pick a day";
   this.stats.replaceChildren(stat(n("received"), "To make"), stat(n("preparing"), "Being made"), stat(n("ready"), "Ready"), stat(n("out"), "On its way"),
@@ -255,14 +268,36 @@ views.today = { title: "Today", mount(box) {
     late.length > 0 && A(`${late.length} overdue: ` + late.slice(0, 4).map(o => o.order).join(", ") + (late.length > 4 ? "…" : ""), () => { T.day = "today"; show(); }),
     ...quotes.map(o => A(`${o.order}: Burq price ${money(o.burq.quote && o.burq.quote.fee)} waiting for your OK`, () => openOrder(o.id)))].filter(Boolean));
   const cnt = id => live.filter(o => id === "today" ? due(o) : id === "tomorrow" ? o.due_date === addDays(t, 1) : o.due_date > addDays(t, 1)).length;
-  this.days.replaceChildren(...chipRow([["today", `Today (${cnt("today")})`], ["tomorrow", `Tomorrow (${cnt("tomorrow")})`], ["later", `Later (${cnt("later")})`]], () => T.day, v => T.day = v).childNodes);
-  if (PHONE.matches) this.filters.replaceChildren(      // phones: two small menus instead of two more rows of chips
+  const days = [["today", `Today (${cnt("today")})`], ["tomorrow", `Tomorrow (${cnt("tomorrow")})`], ["later", `Later (${cnt("later")})`]];
+  const list = all.filter(o => (o.status === "delivered" ? T.day === "today" || picked : inDay(o)) && (!T.ch || o.channel === T.ch) && (!T.ful || o.fulfil === T.ful));
+  const stages = Object.entries(ST).slice(0, 5), phone = PHONE.matches;
+  this.seg.hidden = !phone; this.stats.hidden = phone;
+  if (!phone) {
+    this.days.replaceChildren(...chipRow(days, () => T.day, v => T.day = v).childNodes);
+    this.filters.hidden = false;
+    this.filters.replaceChildren(chipRow([["", "All"], ...Object.entries(CH)], () => T.ch, v => T.ch = v), chipRow([["", "Both"], ["delivery", "Delivery"], ["pickup", "Pickup"]], () => T.ful, v => T.ful = v));
+    this.board.className = "cols";
+    this.board.replaceChildren(...stages.map(([st, label]) => { const xs = list.filter(o => o.status === st);
+      return el("section", { class: "col" }, el("h2", {}, st === "delivered" ? (T.day === "today" ? "Done today" : "Done") : label, el("span", {}, xs.length)), xs.length ? xs.map(o => card(o, st === "delivered")) : el("div", { class: "empty" }, "Nothing here")); }));
+    return;
+  }
+  // Phone: the day is one small menu, the filters hide behind one button, the five stages are one bar that is also the
+  // column picker, and the chosen stage's orders fill the rest of the screen as one list (no sideways board).
+  const used = (T.ch ? 1 : 0) + (T.ful ? 1 : 0);
+  this.days.replaceChildren(select(picked ? [...days, [picked, fmtDate(picked)]] : days, T.day, v => { T.day = v; show(); }, "Day"),
+    el("button", { class: "chip", type: "button", "aria-pressed": String(!!(T.showF || used)), onclick: () => { T.showF = !T.showF; show(); } }, used ? `Filters (${used})` : "Filters"));
+  this.filters.hidden = !(T.showF || used);
+  this.filters.replaceChildren(
     select([["", "All order types"], ...Object.entries(CH)], T.ch, v => { T.ch = v; show(); }, "Order type"),
     select([["", "Delivery + pickup"], ["delivery", "Delivery only"], ["pickup", "Pickup only"]], T.ful, v => { T.ful = v; show(); }, "Delivery or pickup"));
-  else this.filters.replaceChildren(chipRow([["", "All"], ...Object.entries(CH)], () => T.ch, v => T.ch = v), chipRow([["", "Both"], ["delivery", "Delivery"], ["pickup", "Pickup"]], () => T.ful, v => T.ful = v));
-  const list = all.filter(o => (o.status === "delivered" ? T.day === "today" || picked : inDay(o)) && (!T.ch || o.channel === T.ch) && (!T.ful || o.fulfil === T.ful));
-  this.board.replaceChildren(...Object.entries(ST).slice(0, 5).map(([st, label]) => { const xs = list.filter(o => o.status === st);
-    return el("section", { class: "col" }, el("h2", {}, st === "delivered" ? (T.day === "today" ? "Done today" : "Done") : label, el("span", {}, xs.length)), xs.length ? xs.map(o => card(o, st === "delivered")) : el("div", { class: "empty" }, "Nothing here")); }));
+  const by = st => list.filter(o => o.status === st);
+  if (!T.colSet || !T.col) T.col = (stages.find(([st]) => st !== "delivered" && by(st).length) || stages.find(([st]) => by(st).length) || stages[0])[0];     // until a stage is tapped: the first one with work in it
+  const SHORT = { received: "To make", preparing: "Making", ready: "Ready", out: "On way", delivered: "Done" };
+  this.seg.replaceChildren(...stages.map(([st]) => el("button", { type: "button", role: "tab", "aria-selected": String(T.col === st), onclick: () => { T.col = st; T.colSet = true; show(); } },
+    el("b", {}, by(st).length), el("span", {}, SHORT[st]))));
+  const xs = by(T.col);
+  this.board.className = "plist";
+  this.board.replaceChildren(...(xs.length ? xs.map(o => card(o, T.col === "delivered")) : [el("div", { class: "empty" }, `Nothing ${T.col === "delivered" ? "done yet" : "in " + ST[T.col].toLowerCase()}${T.day === "today" ? " today" : ""}.`)]));
 } };
 
 // ------------------------------------------------------------------------------------------ Prep sheet (what to make, on screen only)
@@ -379,7 +414,17 @@ async function exportCsv() {
   const a = el("a", { href: URL.createObjectURL(new Blob(["﻿" + csv], { type: "text/csv" })), download: `orders-${home.today}.csv` }); document.body.append(a); a.click(); a.remove();
   toast(`Saved ${rows.length} orders`);
 }
+const shortNo = o => o.source === "hana" ? "#" + String(o.order).slice(-6) : o.order;
+function orderList(rows, withDay) {       // phones
+  return el("div", { class: "olist" }, rows.map(o => el("button", { class: "orow" + (o.problem || o.issue ? " bad" : ""), type: "button", onclick: () => openOrder(o.id) },
+    el("span", { class: "l1" }, el("b", {}, who(o) || o.buyer || "No name"), el("i", {}, money(o.total))),
+    el("span", { class: "l2" }, el("span", {}, o.arrangement || "Order"), el("i", {}, [withDay && dayLabel(o.due_date), o.due_window && o.due_window.split(",")[0]].filter(Boolean).join(" · "))),
+    el("span", { class: "l3" }, chTag(o), stPill(o), o.fulfil === "pickup" && el("span", { class: "tag pk" }, "Pickup"), o.banner && el("span", { class: "tag bn" }, "Banner"),
+      (o.problem || o.issue) && el("span", { class: "tag b" }, o.problem === "delayed" ? "Late" : "Not delivered"),
+      el("i", {}, [shortNo(o), [o.city, o.zip].filter(Boolean).join(" ")].filter(Boolean).join(" · "))))));
+}
 function orderTable(rows, withDay = true) {
+  if (PHONE.matches) return orderList(rows, withDay);
   return el("div", { class: "wrap" }, el("table", { class: "tbl" }, el("thead", {}, el("tr", {}, ["Due", "Order", "For", "Arrangement", "Status", "Total"].map((h, i) => el("th", { class: i === 5 ? "num" : "" }, h)))),
     el("tbody", {}, rows.map(o => el("tr", { tabindex: 0, onclick: () => openOrder(o.id), onkeydown: e => e.key === "Enter" && openOrder(o.id) },
       el("td", {}, withDay ? dayLabel(o.due_date) : "", el("small", {}, o.due_window || "")),
@@ -393,13 +438,17 @@ views.orders = { title: "Orders", mount(box) {
   const re = () => loadOrders(), q = el("input", { class: "in grow", type: "search", value: O.q, placeholder: "Name, phone, order number, address, card message…", "aria-label": "Search", oninput: e => { O.q = e.target.value.trim(); clearTimeout(this.t); this.t = setTimeout(re, 350); } });
   this.dates = el("span", { class: "row" });
   this.out = el("div", { class: "view", style: "padding:0" });
-  box.append(el("h1", {}, "Orders"), el("div", { class: "row" }, q,
+  const more = el("div", { class: "ofilters" });
+  // phones: the search box at the top of the screen is the search; this one and the menus fold away behind "Filters"
+  box.append(el("div", { class: "headline" }, el("h1", {}, "Orders"), el("button", { class: "chip fbtn", type: "button", onclick: e => { e.currentTarget.setAttribute("aria-pressed", String(more.classList.toggle("open"))); } }, "Filters")),
+    el("div", { class: "row obar" }, q), more, this.out);
+  more.append(
     select([["", "Every channel"], ...Object.entries(CH)], O.channel, v => { O.channel = v; re(); }, "Channel"),
     select([["", "Any status"], ["open", "Open"], ["problem", "Has a problem"], ...Object.entries(ST)], O.status, v => { O.status = v; re(); }, "Status"),
     select([["", "Delivery + pickup"], ["delivery", "Delivery"], ["pickup", "Pickup"]], O.fulfil, v => { O.fulfil = v; re(); }, "Type"),
     select([["today", "Today"], ["next", "Coming up"], ["7", "Last 7 days"], ["30", "Last 30 days"], ["90", "Last 90 days"], ["all", "All time"], ["custom", "Pick dates"]], O.range, v => { O.range = v; this.datesUi(); re(); }, "Dates"),
     select([["due", "by delivery day"], ["placed", "by order day"]], O.by, v => { O.by = v; re(); }, "Date kind"), this.dates,
-    isOwner() && B("Save as spreadsheet", () => exportCsv().catch(e => toast(e.message, true)), "q")), this.out);
+    isOwner() && B("Save as spreadsheet", () => exportCsv().catch(e => toast(e.message, true)), "q"));
   this.datesUi(); loadOrders();
 }, datesUi() {
   const d = k => el("input", { class: "in", type: "date", value: O[k], "aria-label": k === "from" ? "From" : "To", onchange: e => { O[k] = e.target.value; loadOrders(); } });
@@ -506,6 +555,19 @@ function burqLine(o, compact) {
 // ------------------------------------------------------------------------------------------ the order panel
 async function loadDetail() { if (route.order) { const d = await call("dash_order", { p_order: route.order }); if (route.order === d.id) detail = d; } }
 function drawer() {
+  const id = route.order || route.customer || "", same = !!id && drawerBox.dataset.open === id, parts = ".drawer .body, .drawer .pcol";
+  const tops = same ? [...drawerBox.querySelectorAll(parts)].map(e => e.scrollTop) : [];
+  drawDrawer();
+  drawerBox.dataset.open = drawerBox.firstChild ? id : "";
+  if (same) drawerBox.querySelectorAll(parts).forEach((e, i) => { if (tops[i]) e.scrollTop = tops[i]; });
+  // Phones (the popup fills the screen): the page behind must not scroll instead of the popup. Locking the page
+  // drops its scroll position, so it is noted when the popup opens and put back when it closes.
+  const root = document.documentElement, was = root.classList.contains("locked"), now = !!drawerBox.firstChild;
+  if (now && !was) drawer.pageY = scrollY;
+  root.classList.toggle("locked", now);
+  if (was && !now && PHONE.matches) scrollTo(0, drawer.pageY || 0);
+}
+function drawDrawer() {
   if (route.customer) return customerDrawer();
   if (!route.order) { drawerBox.replaceChildren(); return; }
   if (!detail || detail.id !== route.order) {
