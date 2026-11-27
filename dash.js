@@ -125,8 +125,8 @@ function shell() {
   app.replaceChildren(
     el("nav", { class: "side", "aria-label": "Sections" }, el("div", { class: "brand", style: "order:-1" }, "Blooming Treasure", el("small", {}, "Orders")), pick(true),
       el("div", { class: "more" }, pick(false),
-        el("button", { class: "nav", type: "button", style: "order:30", title: "Opens the card writer (pen plotter) on the shop PC.", onclick: () => openStudio("card") }, icon("card", 20), el("span", {}, "Card Studio")),
-        el("button", { class: "nav", type: "button", style: "order:31", title: "Opens the banner ribbon printer app on the shop PC.", onclick: () => openStudio("ribbon") }, icon("ribbon", 20), el("span", {}, "Ribbon Studio")),
+        ON_SHOP_PC && el("button", { class: "nav", type: "button", style: "order:30", title: "Opens the card writer (pen plotter) on the shop PC.", onclick: () => openStudio("card") }, icon("card", 20), el("span", {}, "Card Studio")),
+        ON_SHOP_PC && el("button", { class: "nav", type: "button", style: "order:31", title: "Opens the banner ribbon printer app on the shop PC.", onclick: () => openStudio("ribbon") }, icon("ribbon", 20), el("span", {}, "Ribbon Studio")),
         el("div", { class: "me", style: "order:51" }, home.me.name + " · " + (home.me.role === "florist" ? "staff" : home.me.role), el("br"), el("button", { type: "button", onclick: async () => await ask("Sign out on this device?", "Sign out") && signOut() }, "Sign out"))),
       el("button", { class: "nav morebtn", type: "button", style: "order:40", "aria-label": "More sections", onclick: e => e.currentTarget.parentElement.classList.toggle("open") }, icon("more", 20), el("span", {}, "More")),
       el("div", { class: "sp", style: "order:50" })),
@@ -497,16 +497,23 @@ views.orders = { title: "Orders", mount(box) {
 // ------------------------------------------------------------------------------------------ Deliveries + live map
 const D = { day: "today" };
 let mapLib, mapStyle;
-const ROAD = { mw: ["#FBD468", "#E3AE3D"], main: ["#FDEBAE", "#E6CC84"], mid: ["#FFFFFF", "#D9D3C7"], minor: ["#FFFFFF", "#E4DFD6"] };
-const FILL = { park: "#CBE8BF", landcover_wood: "#C3E2B5", landcover_grass: "#D3ECC8", landuse_cemetery: "#DCE8CF", landuse_residential: "#F0ECE5", water: "#A8D5F4", building: "#E9E4DB" };
-function tune(style) {       // same look as the customer tracking page: soft land, white streets, yellow highways, no clutter
-  const drop = /^(natural_earth|building-3d|poi_|road_one_way|road_area_pattern|landcover_wetland|landcover_ice|park_outline|airport)/;
+// The map look (2026-11-27, owner: "more modern"): OpenFreeMap's light "positron" style, re-tinted to the app's
+// colours: pale ground, white roads with a fine edge, soft green parks, soft blue water, dark crisp labels.
+const MAP_FILL = { background: "#F3F5F4", park: "#DCEFE2", landcover_wood: "#D6EBDC", water: "#CDE2F4", landuse_residential: "#EEF1EF", building: "#E4E9E6", "aeroway-area": "#EEF1EF" };
+function tune(style) {
+  const drop = /^(landcover_ice|landcover_glacier|boundary_disputed|railway_.*dashline|highway_.*_subtle|highway-shield-non-us)/;
   style.layers = style.layers.filter(l => !drop.test(l.id)).map(l => {
     const p = l.paint = Object.assign({}, l.paint), id = l.id;
-    if (id === "background") p["background-color"] = "#F4F1EA";
-    else if (FILL[id]) { p["fill-color"] = FILL[id]; delete p["fill-pattern"]; }
-    else if (l.type === "line" && l["source-layer"] === "transportation" && !/rail|path|pedestrian/.test(id))
-      p["line-color"] = ROAD[/motorway/.test(id) ? "mw" : /trunk_primary/.test(id) ? "main" : /secondary_tertiary|link/.test(id) ? "mid" : "minor"][/_casing$/.test(id) ? 1 : 0];
+    if (id === "background") p["background-color"] = MAP_FILL.background;
+    else if (l.type === "fill" && MAP_FILL[id]) p["fill-color"] = MAP_FILL[id];
+    else if (id === "waterway") p["line-color"] = MAP_FILL.water;
+    else if (l.type === "line" && l["source-layer"] === "transportation")
+      p["line-color"] = /rail/.test(id) ? "#D5DCD8" : /_casing$/.test(id) ? "#C6D0CA" : /path/.test(id) ? "#E3E8E5" : "#FFFFFF";
+    else if (l.type === "symbol") {
+      if (/^label_/.test(id)) { p["text-color"] = "#1F2E27"; p["text-halo-color"] = "rgba(255,255,255,.9)"; p["text-halo-width"] = 1.4; }
+      else if (/^highway-name/.test(id)) { p["text-color"] = "#66736C"; p["text-halo-color"] = "rgba(255,255,255,.9)"; p["text-halo-width"] = 1.2; }
+      else if (/^water/.test(id)) p["text-color"] = "#4C7CA8";
+    }
     return l;
   });
   return style;
@@ -514,7 +521,7 @@ function tune(style) {       // same look as the customer tracking page: soft la
 function loadMapLib() {
   return mapLib = mapLib || Promise.all([
     new Promise((ok, bad) => { const s = el("script", { src: "vendor/maplibre-gl.js" }); s.onload = ok; s.onerror = bad; document.head.append(el("link", { rel: "stylesheet", href: "vendor/maplibre-gl.css" }), s); }),
-    fetch("https://tiles.openfreemap.org/styles/liberty").then(r => r.json()).then(tune).then(s => { mapStyle = s; })]);
+    fetch("https://tiles.openfreemap.org/styles/positron").then(r => r.json()).then(tune).then(s => { mapStyle = s; })]);
 }
 // A map in `node` showing points [{lng, lat, label, cls}] and an optional trail [[lat, lng], …]. Call again to update.
 async function drawMap(node, points, trail) {
@@ -525,7 +532,7 @@ async function drawMap(node, points, trail) {
     m = node._map = new maplibregl.Map({ container: node, style: mapStyle, center: SHOP, zoom: 10.5, maxZoom: 17, attributionControl: { compact: true }, dragRotate: false, pitchWithRotate: false });
     m._marks = []; await new Promise(ok => m.once("load", ok));
     m.addSource("trail", { type: "geojson", data: { type: "Feature", geometry: { type: "LineString", coordinates: [] } } });
-    m.addLayer({ id: "trail", type: "line", source: "trail", paint: { "line-color": "#C9617F", "line-width": 4, "line-opacity": .75 }, layout: { "line-cap": "round", "line-join": "round" } });
+    m.addLayer({ id: "trail", type: "line", source: "trail", paint: { "line-color": "#12B76A", "line-width": 4, "line-opacity": .9 }, layout: { "line-cap": "round", "line-join": "round" } });
   }
   m._marks.forEach(x => x.remove());
   const all = [{ lng: SHOP[0], lat: SHOP[1], label: "Shop", cls: "shop" }, ...points];
@@ -547,7 +554,7 @@ const canPlan = o => o.fulfil === "delivery" && ["received", "preparing", "ready
 views.deliveries = { title: "Deliveries", mount(box) {
   this.ctl = el("div", { class: "row" }); this.map = el("div", { class: "map" }); this.out = el("div", { class: "view", style: "padding:0" });
   box.append(el("h1", {}, "Deliveries"), this.ctl, el("div", { class: "grid2" }, this.out, el("div", { class: "card" }, el("h2", {}, "Where everyone is right now"), this.map,
-    el("p", { class: "sub" }, "Pink = a shop driver (while the driver page is open on a delivery). Blue = a Burq courier with the flowers. White = a stop still to do."))));
+    el("p", { class: "sub" }, "Green = a shop driver (while the driver page is open on a delivery). Blue = a Burq courier with the flowers. White = a stop still to do."))));
 }, update() {
   const t = home.today, day = D.day === "today" ? t : addDays(t, 1);
   const xs = home.orders.filter(o => o.fulfil === "delivery" && o.status !== "cancelled" && (D.day === "today" ? (o.status === "delivered" || !o.due_date || o.due_date <= t) : o.due_date === day));
@@ -670,12 +677,12 @@ function drawDrawer() {
         o.deliveries.filter(y => safeUrl(y.proof_url)).map(y => el("a", { class: "btn s q", href: y.proof_url, target: "_blank", rel: "noopener noreferrer" }, "Burq's delivery photo"))),
       ), el("div", { class: "pcol" },
       x.card && sec(["Card message ", B("Copy", () => copyText(x.card, "Card message"), "s q")], el("div", { class: "quote" }, x.card),
-        el("div", { class: "acts" }, B([icon("card", 15), " Write it in Card Studio"], () => openStudio("card", o.order), "s", { title: "Opens this card in Card Studio, ready to write on the right card." }),
+        el("div", { class: "acts" }, ON_SHOP_PC && B([icon("card", 15), " Write it in Card Studio"], () => openStudio("card", o.order), "s", { title: "Opens this card in Card Studio, ready to write on the right card." }),
           el("small", { class: "sub" }, x.card_written ? "Written by the pen " + fmtStamp(x.card_written) : "Not written yet"))),
       x.banner && sec(["Banner ", x.banner.text && B("Copy", () => copyText(x.banner.text, "Banner wording"), "s q")],
         x.banner.text ? el("div", { class: "quote" }, x.banner.text) : el("small", { class: "sub" }, "The wording was not found by itself: Ribbon Studio shows the order's notes to pick it from."),
         x.banner.style && el("small", { class: "sub" }, x.banner.style),
-        el("div", { class: "acts" }, B([icon("ribbon", 15), " Print it in Ribbon Studio"], () => openStudio("ribbon", o.order), "s", { title: "Opens this order's banner in Ribbon Studio with the wording filled in. Check it, then print." }),
+        el("div", { class: "acts" }, ON_SHOP_PC && B([icon("ribbon", 15), " Print it in Ribbon Studio"], () => openStudio("ribbon", o.order), "s", { title: "Opens this order's banner in Ribbon Studio with the wording filled in. Check it, then print." }),
           el("small", { class: "sub" }, x.banner.printed ? "Printed " + fmtStamp(x.banner.printed) : "Not printed yet"))),
       sec("Photos and videos", o.media_list.length ? el("div", { class: "tiles" }, o.media_list.map(mediaTile)) : el("small", { class: "sub" }, "Nothing added yet."), drawer.bar,
         el("div", { class: "acts" }, B([icon("camera", 15), " Arrangement photo"], () => upload("bloom"), "s", { title: "The buyer sees this on the tracking page, and it marks the order ready." }),
@@ -763,35 +770,160 @@ update() {
 } };
 
 // ------------------------------------------------------------------------------------------ Reports (owner)
-const R = { range: "30", data: null };
-const R_OPTS = [["today", "Today"], ["yesterday", "Yesterday"], ["7", "Last 7 days"], ["mtd", "Month to date"], ["30", "Last 30 days"], ["60", "Last 60 days"], ["90", "Last 90 days"], ["365", "Last 12 months"]];
+const R = { range: "30", from: "", to: "", cmp: "prev", measure: "total", data: null, prev: null };
+const R_OPTS = [["today", "Today"], ["yesterday", "Yesterday"], ["7", "Last 7 days"], ["mtd", "Month to date"], ["30", "Last 30 days"], ["60", "Last 60 days"], ["90", "Last 90 days"], ["365", "Last 12 months"], ["custom", "Custom dates"]];
+const R_CMP = [["prev", "Compare: the period before"], ["year", "Compare: same days last year"], ["none", "No comparison"]];
+const daysBetween = (a, b) => Math.round((new Date(b + "T12:00:00") - new Date(a + "T12:00:00")) / 864e5);
 const reportRange = () => { const t = home.today, r = R.range;
+  if (r === "custom") { let a = R.from || addDays(t, -29), b = R.to || t; if (a > b) [a, b] = [b, a]; if (daysBetween(a, b) > 399) a = addDays(b, -399); return [a, b]; }      // the database adds up 400 days at most
   return r === "today" ? [t, t] : r === "yesterday" ? [addDays(t, -1), addDays(t, -1)] : r === "mtd" ? [t.slice(0, 8) + "01", t] : [addDays(t, 1 - Number(r)), t]; };
-const CH_COLOR = { web: "#2F5D45", phone: "#D9A441", walkin: "#8B7BB8", wire: "#5B86B8" };
+const compareRange = (from, to) => R.cmp === "none" ? null : R.cmp === "year" ? [addDays(from, -364), addDays(to, -364)]      // 52 weeks back: the same weekdays
+  : [addDays(from, -(daysBetween(from, to) + 1)), addDays(from, -1)];
+// Order types in charts: one fixed order and colour each, everywhere (neighbours checked to stay apart for colour-blind eyes).
+const CH_ORDER = ["web", "walkin", "phone", "wire"];
+const CH_COLOR = { web: "#1baf7a", walkin: "#6250d6", phone: "#eda100", wire: "#2a78d6" };
+const sv = (tag, attrs = {}, ...kids) => { const n = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs)) { if (v == null || v === false) continue; if (k.startsWith("on")) n.addEventListener(k.slice(2), v); else n.setAttribute(k, v); }
+  n.append(...kids); return n; };
+const longDay = (iso, year) => new Date(iso + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", ...(year && { year: "numeric" }) });
+const spanText = (a, b) => a === b ? fmtDate(a) : a.slice(0, 4) === b.slice(0, 4) && a.slice(0, 4) === home.today.slice(0, 4) ? fmtDate(a) + " to " + fmtDate(b) : longDay(a, true) + " to " + longDay(b, true);
+const shortDay = iso => new Date(iso + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" });
+// One small floating box for every chart: rows = [title, [colour or "", label, value], …]; no rows hides it.
+function tip(e, rows) {
+  let t = document.getElementById("tip"); if (!t) document.body.append(t = el("div", { id: "tip", role: "status" }));
+  if (!rows) { t.hidden = true; return; }
+  t.replaceChildren(el("b", {}, rows[0]), rows.slice(1).map(([c, l, v]) => el("div", {}, c ? el("i", { style: "background:" + c }) : el("i", { class: "ln" }), el("span", {}, l), el("strong", {}, v))));
+  t.hidden = false;
+  const box = e.currentTarget.getBoundingClientRect(), r = t.getBoundingClientRect(), px = e.clientX || box.left + box.width / 2, py = e.clientY || box.top;
+  t.style.left = Math.min(innerWidth - r.width - 8, Math.max(8, px + 14)) + "px"; t.style.top = Math.max(8, py - r.height - 12) + "px";
+}
+const hover = rows => ({ onpointerenter: e => tip(e, rows()), onpointermove: e => tip(e, rows()), onpointerleave: e => tip(e), onfocus: e => tip(e, rows()), onblur: e => tip(e) });
+// The dates of a report cut into bars: days up to 5 weeks, weeks up to 6 months, months beyond.
+function buckets(from, to) {
+  const n = daysBetween(from, to) + 1, kind = n <= 35 ? "day" : n <= 190 ? "week" : "month", list = [], at = {};
+  for (let d = from; d <= to; d = addDays(d, 1)) {
+    const key = kind === "day" ? d : kind === "month" ? d.slice(0, 7) : addDays(d, -((new Date(d + "T12:00:00").getDay() + 6) % 7));
+    if (!list.length || list[list.length - 1].key !== key) list.push({ key, from: d, to: d, total: 0, n: 0, by: {} }); else list[list.length - 1].to = d;
+    at[d] = list.length - 1;
+  }
+  return { kind, list, at };
+}
+function fill(report, from, to) {
+  const b = buckets(from, to);
+  for (const x of report.days) { const k = b.list[b.at[x.d]]; if (!k) continue; const t = Number(x.total), c = (k.by[x.channel] = k.by[x.channel] || { total: 0, n: 0 });
+    c.total += t; c.n += x.n; k.total += t; k.n += x.n; }
+  return b;
+}
+const bucketName = (b, kind) => kind === "day" ? fmtDate(b.from) : kind === "week" ? `${shortDay(b.from)} to ${shortDay(b.to)}` : new Date(b.from + "T12:00:00").toLocaleDateString("en-US", { month: "long", year: "numeric" });
+const niceTop = v => { if (v <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))), m = v / p; return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10) * p; };
+const axisMoney = v => v >= 1000 ? "$" + (v / 1000).toLocaleString("en-US", { maximumFractionDigits: 1 }) + "K" : "$" + Math.round(v);
+// Stacked columns (one per day / week / month, split by order type) with the comparison period as a thin line on the same scale.
+function salesChart(width, cur, prev, m) {
+  const val = (x, c) => c ? ((x.by[c] || {})[m] || 0) : x[m], fmt = m === "total" ? money : v => String(Math.round(v));
+  const W = Math.max(280, Math.round(width)), H = W < 520 ? 210 : 260, L = 46, Rt = 8, T = 12, B = 26, iw = W - L - Rt, ih = H - T - B, n = cur.list.length;
+  const top = niceTop(Math.max(1, ...cur.list.map(x => x[m]), ...(prev ? prev.list.slice(0, n).map(x => x[m]) : [])));
+  const y = v => T + ih - ih * v / top, band = iw / n, bw = Math.max(2, Math.min(24, band - (band > 8 ? 4 : 1))), cx = i => L + band * i + band / 2;
+  const g = sv("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: "img", "aria-label": (m === "total" ? "Sales" : "Orders") + " over time by order type" });
+  for (let i = 0; i <= 4; i++) { const v = top * i / 4;
+    g.append(sv("line", { x1: L, x2: W - Rt, y1: y(v), y2: y(v), stroke: i ? "#E7ECE9" : "#C9D2CD", "stroke-width": 1 }),
+      sv("text", { x: L - 6, y: y(v) + 3.5, "text-anchor": "end", class: "ax" }, m === "total" ? axisMoney(v) : String(Math.round(v * 10) / 10))); }
+  const every = Math.max(1, Math.ceil(n / (W < 520 ? 5 : 10)));
+  cur.list.forEach((b, i) => {
+    if (i % every === 0 || (n > 1 && i === n - 1 && (n - 1) % every > every / 2)) g.append(sv("text", { x: cx(i), y: H - 8, "text-anchor": "middle", class: "ax" }, cur.kind === "month" ? new Date(b.from + "T12:00:00").toLocaleDateString("en-US", { month: "short" }) : shortDay(b.from)));
+    let base = 0; const parts = CH_ORDER.filter(c => val(b, c) > 0);
+    parts.forEach((c, j) => { const v = val(b, c), y1 = y(base + v), h = Math.max(1, y(base) - y1 - (j < parts.length - 1 ? 2 : 0)), x = cx(i) - bw / 2, r = Math.min(4, bw / 2, h);
+      g.append(j === parts.length - 1 ? sv("path", { d: `M${x} ${y1 + h}V${y1 + r}Q${x} ${y1} ${x + r} ${y1}H${x + bw - r}Q${x + bw} ${y1} ${x + bw} ${y1 + r}V${y1 + h}Z`, fill: CH_COLOR[c] })
+        : sv("rect", { x, y: y1, width: bw, height: h, fill: CH_COLOR[c] }));
+      base += v; });
+  });
+  if (prev) { const pts = prev.list.slice(0, n).map((b, i) => [cx(i), y(b[m])]);
+    if (pts.length > 1) g.append(sv("polyline", { points: pts.map(p => p.join(",")).join(" "), fill: "none", stroke: "#4F5E57", "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round", opacity: pts.length > 14 ? .55 : 1 }));
+    if (pts.length <= 14) pts.forEach(p => g.append(sv("circle", { cx: p[0], cy: p[1], r: 3.5, fill: "#4F5E57", stroke: "#fff", "stroke-width": 2 }))); }
+  cur.list.forEach((b, i) => g.append(sv("rect", { x: L + band * i, y: T, width: band, height: ih, fill: "transparent", class: "hit", tabindex: 0,
+    "aria-label": `${bucketName(b, cur.kind)}: ${fmt(b[m])}`,
+    ...hover(() => [bucketName(b, cur.kind), ...CH_ORDER.filter(c => val(b, c) > 0).map(c => [CH_COLOR[c], CH[c], fmt(val(b, c))]), ["", "Total", fmt(b[m])],
+      ...(prev && prev.list[i] ? [["", "Before: " + bucketName(prev.list[i], prev.kind), fmt(prev.list[i][m])]] : [])]) })));
+  return g;
+}
+// Seven columns, Monday to Sunday: what an average one of those days brings in. One colour (it is one measure); the best day is named.
+function weekdayChart(report, from, to) {
+  const sum = Array(7).fill(0), cnt = Array(7).fill(0), names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], wd = d => (new Date(d + "T12:00:00").getDay() + 6) % 7;
+  for (let d = from; d <= to; d = addDays(d, 1)) cnt[wd(d)]++;
+  for (const x of report.days) sum[wd(x.d)] += Number(x.total);
+  const avg = sum.map((s, i) => cnt[i] ? s / cnt[i] : 0), best = avg.indexOf(Math.max(...avg)), top = Math.max(1, ...avg);
+  const W = 340, H = 170, T = 22, B = 22, ih = H - T - B, band = W / 7, bw = Math.min(24, band - 10);      // drawn at one size, stretched to its card
+  const g = sv("svg", { viewBox: `0 0 ${W} ${H}`, width: "100%", role: "img", "aria-label": "Average sales by day of the week" });
+  g.append(sv("line", { x1: 0, x2: W, y1: T + ih, y2: T + ih, stroke: "#C9D2CD", "stroke-width": 1 }));
+  avg.forEach((v, i) => { const h = Math.max(v > 0 ? 2 : 0, ih * v / top), x = band * i + band / 2 - bw / 2, y1 = T + ih - h, r = Math.min(4, h);
+    if (h) g.append(sv("path", { d: `M${x} ${y1 + h}V${y1 + r}Q${x} ${y1} ${x + r} ${y1}H${x + bw - r}Q${x + bw} ${y1} ${x + bw} ${y1 + r}V${y1 + h}Z`, fill: i === best ? "#0A7A4B" : "#8FD3B1" }));
+    g.append(sv("text", { x: band * i + band / 2, y: H - 6, "text-anchor": "middle", class: "ax" }, names[i]));
+    if (i === best && v > 0) g.append(sv("text", { x: band * i + band / 2, y: y1 - 6, "text-anchor": "middle", class: "ax strong" }, money(Math.round(v))));
+    g.append(sv("rect", { x: band * i, y: 0, width: band, height: H, fill: "transparent", class: "hit", tabindex: 0, "aria-label": `${names[i]}: ${money(v)} on average`,
+      ...hover(() => [names[i] + "s", ["", "Average sales", money(v)], ["", "Days counted", String(cnt[i])]]) })); });
+  return g;
+}
+const pct = (a, b) => b ? Math.round(100 * a / b) + "%" : "0%";
+function delta(cur, prev, what) {       // "▲ 12% vs the period before": arrow + number + words, never colour alone
+  if (prev == null || !isFinite(prev) || prev <= 0) return el("small", { class: "delta" }, what ? "nothing to compare" : "");
+  const d = (cur - prev) / prev, flat = Math.abs(d) < 0.005;
+  return el("small", { class: "delta " + (flat ? "" : d > 0 ? "up" : "down") }, flat ? "same as " + what : `${d > 0 ? "▲" : "▼"} ${Math.abs(Math.round(d * 100))}% vs ${what}`);
+}
+// Rows of horizontal bars: [label, value, shown value, small print, colour]
+const hbars = (rows, colour) => { const top = Math.max(1, ...rows.map(r => r[1]));
+  return el("div", { class: "hbars" }, rows.map(([label, v, shown, note, c]) => el("div", { class: "hb" }, el("span", { class: "hl" }, label), el("span", { class: "hv" }, shown),
+    el("span", { class: "ht" }, el("i", { style: `width:${Math.max(v > 0 ? 1.5 : 0, 100 * v / top)}%;background:${c || colour || "#0A7A4B"}` })), note && el("small", {}, note)))); };
+// One whole split in two or more parts, each named with its number
+const split = parts => { const all = parts.reduce((a, p) => a + p[1], 0);
+  return el("div", { class: "split" }, el("div", { class: "sbar" }, all ? parts.filter(p => p[1] > 0).map(([, v, c]) => el("i", { style: `flex:${v};background:${c}` })) : el("i", { style: "flex:1;background:#E7ECE9" })),
+    el("div", { class: "lgd" }, parts.map(([l, v, c]) => el("span", {}, el("i", { style: "background:" + c }), `${l} ${v} (${pct(v, all)})`)))); };
 views.reports = { title: "Reports", owner: true, mount(box) {
-  this.ctl = el("div", { class: "row" }); this.out = el("div", { class: "view", style: "padding:0" });
+  this.ctl = el("div", { class: "row rctl" }); this.out = el("div", { class: "view", style: "padding:0" });
   box.append(el("h1", {}, "Reports"), this.ctl, this.out); this.load();
-}, async load() { R.data = null; this.update(); const [from, to] = reportRange();
-  try { R.data = await call("dash_report", { p_from: from, p_to: to }); } catch (e) { toast(e.message, true); } this.update(); },
-update() {
-  const [from, to] = reportRange();
-  this.ctl.replaceChildren(select(R_OPTS, R.range, v => { R.range = v; this.load(); }, "Report period"), el("span", { class: "sub" }, from === to ? fmtDate(from) : fmtDate(from) + " to " + fmtDate(to)));
-  const r = R.data; if (!r) return this.out.replaceChildren(el("div", { class: "center" }, "Adding it up…"));
-  const days = {}; for (const x of r.days) (days[x.d] = days[x.d] || {})[x.channel] = Number(x.total);
-  const keys = Object.keys(days).sort(), max = Math.max(1, ...keys.map(k => Object.values(days[k]).reduce((a, b) => a + b, 0)));
-  const stat = (v, l) => el("div", { class: "stat" }, el("b", {}, v), el("span", {}, l));
+}, async load() {
+  R.data = R.prev = null; this.update(); const [from, to] = reportRange(), c = compareRange(from, to);
+  try { [R.data, R.prev] = await Promise.all([call("dash_report", { p_from: from, p_to: to }), c ? call("dash_report", { p_from: c[0], p_to: c[1] }) : null]); }
+  catch (e) { toast(e.message, true); }
+  this.update();
+}, update() {
+  if (!this.out) return;
+  const [from, to] = reportRange(), cr = compareRange(from, to), re = () => this.load();
+  const day = k => el("input", { class: "in", type: "date", value: k === "from" ? from : to, max: home.today, "aria-label": k === "from" ? "From" : "To", onchange: e => { R[k] = e.target.value; if (k === "from" && !R.to) R.to = to; if (k === "to" && !R.from) R.from = from; re(); } });
+  this.ctl.replaceChildren(select(R_OPTS, R.range, v => { if (v === "custom" && R.range !== "custom") { R.from = from; R.to = to; } R.range = v; re(); }, "Report period"),
+    R.range === "custom" && [day("from"), el("span", { class: "sub" }, "to"), day("to")],
+    select(R_CMP, R.cmp, v => { R.cmp = v; re(); }, "Compare with"),
+    R.range !== "custom" && el("span", { class: "sub" }, spanText(from, to)));
+  const r = R.data, p = R.prev; if (!r) return this.out.replaceChildren(el("div", { class: "center" }, "Adding it up…"));
+  const what = R.cmp === "year" ? "last year" : "the period before", cur = fill(r, from, to), old = p && cr ? fill(p, cr[0], cr[1]) : null;
+  const kpi = (v, label, d) => el("div", { class: "stat kpi" }, el("span", {}, label), el("b", {}, v), d);
+  const repeat = x => x.buyers.known ? 100 * x.buyers.repeat / x.buyers.known : null, chOf = (x, c) => x.channels.find(k => k.channel === c) || { n: 0, total: 0 };
   const table = (title, head, rows) => el("div", { class: "card" }, el("h2", {}, title), rows.length ? el("table", { class: "tbl" }, el("thead", {}, el("tr", {}, head.map((h, i) => el("th", { class: i ? "num" : "" }, h)))),
-    el("tbody", {}, rows.map(row => el("tr", { style: "cursor:default" }, row.map((v, i) => el("td", { class: i ? "num" : "" }, v)))))) : el("div", { class: "empty" }, "Nothing in this range."));
+    el("tbody", {}, rows.map(row => el("tr", { style: "cursor:default" }, row.map((v, i) => el("td", { class: i ? "num" : "" }, v)))))) : el("div", { class: "empty" }, "Nothing in these dates."));
+  const w = Math.max(280, (this.out.getBoundingClientRect().width || 700) - 30);
+  const unit = cur.kind === "day" ? "day" : cur.kind, total = Number(r.total), pt = p ? Number(p.total) : null;
+  const types = CH_ORDER.map(c => [c, chOf(r, c), p ? chOf(p, c) : null]).filter(([, a, b]) => a.n || (b && b.n));
   this.out.replaceChildren(
-    el("div", { class: "stats" }, stat(r.orders, "Orders"), stat(money(r.total), "Sales"), stat(r.orders ? money(r.total / r.orders) : "—", "Average order"),
-      stat(r.buyers.known ? Math.round(100 * r.buyers.repeat / r.buyers.known) + "%" : "—", "Buyers who ordered before"), stat((r.fulfil.delivery || 0) + " / " + (r.fulfil.pickup || 0), "Delivery / pickup"),
-      stat((r.couriers.burq || 0) + " / " + (r.couriers.own || 0), "Burq / own driver")),
-    el("div", { class: "card" }, el("h2", {}, "Sales by day (the day the order was placed)"),
-      el("div", { class: "bars" }, keys.map(k => el("div", { title: `${fmtDate(k)}: ${money(Object.values(days[k]).reduce((a, b) => a + b, 0))}` }, Object.keys(CH).map(c => days[k][c] ? el("i", { style: `height:${150 * days[k][c] / max}px;background:${CH_COLOR[c]}` }) : null)))),
-      el("div", { class: "lg" }, Object.entries(CH).map(([c, l]) => el("span", {}, el("i", { style: "background:" + CH_COLOR[c] }), l)), keys.length ? el("span", {}, fmtDate(keys[0]) + " to " + fmtDate(keys[keys.length - 1])) : "")),
-    el("div", { class: "grid2" }, table("By channel", ["Channel", "Orders", "Sales"], r.channels.map(x => [CH[x.channel], x.n, money(x.total)])),
-      table("Best sellers", ["Arrangement", "Orders", "Sales"], r.top.map(x => [x.name, x.n, money(x.total)])),
-      table("Where deliveries go", ["ZIP", "Deliveries"], r.zips.map(x => [x.zip + " " + (x.city || ""), x.n]))));
+    el("div", { class: "stats" },
+      kpi(money(total), "Sales", p && delta(total, pt, what)), kpi(r.orders.toLocaleString("en-US"), "Orders", p && delta(r.orders, p.orders, what)),
+      kpi(r.orders ? money(total / r.orders) : "—", "Average order", p && r.orders ? delta(total / r.orders, p.orders ? pt / p.orders : null, what) : null),
+      kpi(repeat(r) == null ? "—" : Math.round(repeat(r)) + "%", "Buyers who ordered before", p && repeat(p) != null && repeat(r) != null ? el("small", { class: "delta" }, `${Math.round(repeat(p))}% ${what}`) : null)),
+    el("div", { class: "card chart" },
+      el("div", { class: "row" }, el("h2", {}, (R.measure === "total" ? "Sales" : "Orders") + ` by ${unit}`), el("div", { class: "grow" }),
+        chipRow([["total", "Sales"], ["n", "Orders"]], () => R.measure, v => R.measure = v)),
+      r.orders ? salesChart(w, cur, old, R.measure) : el("div", { class: "empty" }, "No orders in these dates."),
+      el("div", { class: "lgd" }, CH_ORDER.map(c => el("span", {}, el("i", { style: "background:" + CH_COLOR[c] }), CH[c])), old && el("span", {}, el("i", { class: "ln" }), R.cmp === "year" ? "Same days last year" : "The period before")),
+      el("small", { class: "sub" }, `Counted on the day each order was placed. Cancelled orders are left out.${old ? ` Compared with ${spanText(cr[0], cr[1])}.` : ""}`)),
+    el("div", { class: "grid2" },
+      el("div", { class: "card" }, el("h2", {}, "By order type"),
+        hbars(types.map(([c, a, b]) => [CH[c], Number(a.total), money(a.total), [`${a.n} order${a.n === 1 ? "" : "s"}`, pct(Number(a.total), total) + " of sales", b && Number(b.total) > 0 ? `${Number(a.total) >= Number(b.total) ? "▲" : "▼"} ${Math.abs(Math.round(100 * (Number(a.total) - Number(b.total)) / Number(b.total)))}% vs ${what}` : ""].filter(Boolean).join(" · "), CH_COLOR[c]]))),
+      el("div", { class: "card" }, el("h2", {}, "An average day of the week"), r.orders ? weekdayChart(r, from, to) : el("div", { class: "empty" }, "No orders in these dates."),
+        el("small", { class: "sub" }, "Sales on an average Monday, Tuesday and so on in these dates.")),
+      el("div", { class: "card" }, el("h2", {}, "Average order by type"),
+        hbars(types.filter(([, a]) => a.n).map(([c, a]) => [CH[c], Number(a.total) / a.n, money(Number(a.total) / a.n), "", CH_COLOR[c]]))),
+      el("div", { class: "card" }, el("h2", {}, "Delivery or pickup"), split([["Delivery", r.fulfil.delivery || 0, "#0A7A4B"], ["Pickup", r.fulfil.pickup || 0, "#8FD3B1"]]),
+        el("h2", { style: "margin-top:12px" }, "Who delivered"), split([["Burq courier", r.couriers.burq || 0, "#2a78d6"], ["Our own driver", r.couriers.own || 0, "#eda100"]]),
+        el("small", { class: "sub" }, "Only deliveries the Orders tool recorded a driver or courier for.")),
+      table("Best sellers", ["Arrangement", "Orders", "Sales"], r.top.map(x => [x.name.length > 58 ? x.name.slice(0, 55) + "…" : x.name, x.n, money(x.total)])),
+      el("div", { class: "card" }, el("h2", {}, "Where deliveries go"), r.zips.length ? hbars(r.zips.slice(0, 10).map(x => [x.zip + " " + (x.city || ""), x.n, String(x.n), ""])) : el("div", { class: "empty" }, "Nothing in these dates."))));
 } };
 
 // ------------------------------------------------------------------------------------------ Team + devices (owner)
