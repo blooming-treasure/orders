@@ -709,7 +709,7 @@ form() {
   let street = null, addrT = 0, addrSeq = 0;
   const addrKey = () => JSON.stringify({ street: f.to_addr.trim(), city: f.to_city.trim(), state: f.to_state.trim().toUpperCase(), zip: f.to_zip.trim() });
   const addrSess = () => f.addrSess || (f.addrSess = (crypto.randomUUID ? crypto.randomUUID() : Date.now() + "-" + Math.random().toString(16).slice(2)).slice(0, 36));
-  const addrWait = async (id, my) => { for (let k = 0; k < 22; k++) { await new Promise(r => setTimeout(r, 300)); if (my !== addrSeq) return null; const a = await rpc("dash_addr_get", { p_id: id }); if (a) return a; } return null; };
+  const addrWait = async (id, my) => { for (let k = 0; k < 28; k++) { await new Promise(r => setTimeout(r, 220)); if (my !== addrSeq) return null; const a = await rpc("dash_addr_get", { p_id: id }); if (a) return a; } return null; };
   const addrPick = async p => {
     const my = ++addrSeq; addrList.hidden = true; f.to_addr = p.main; f.addrPicked = p.main; if (street) street.value = p.main; feeSay("Filling in the address…");
     try {
@@ -737,7 +737,7 @@ form() {
           el("span", { class: "grow" }, el("span", { class: "amain" }, p.main), el("small", { class: "sub" }, p.rest)))), el("small", { class: "sub gattr" }, "powered by Google"));
         addrList.hidden = false;
       } catch (e) { /* the address can always be typed by hand */ }
-    }, 350);
+    }, 280);
   };
   const side = () => { textRow.hidden = !usPhone(f.phone); totals(); feeAsk(); };
   const itemRow = (it, i) => {
