@@ -1016,6 +1016,8 @@ function drawDrawer() {
     o.status === "received" && B(o.fulfil === "pickup" ? "Ready for pickup" : "Ready", () => act(o, "ready")),
     o.status === "out" && B("Running late", () => act(o, "delayed"), "d"), o.status === "out" && B("Could not deliver", () => act(o, "problem"), "d"),
     o.status === "out" && d && d.provider === "burq" && B("Mark delivered", () => act(o, "delivered")),
+    // a Burq courier was booked but never took it (cancelled, no-show) and the shop drove it: no step button shows while Burq "has" the order
+    o.status === "ready" && o.fulfil !== "pickup" && d && d.provider === "burq" && B("We delivered it ourselves", () => act(o, "delivered"), "", { title: "Use this when the Burq courier did not take the order and the shop delivered it. Marks the order delivered." }),
     last && last.type !== "step.undone" && ["staff", "driver"].includes(last.source) && Date.now() - new Date(last.at) < 864e5 && B("Undo: " + EV[last.type], () => act(o, "undo"), "q", { title: "Takes back the last step the team tapped (within 24 hours)." })].filter(Boolean);
   const texts = !c || !c.phones.length || !open_(o) ? null : o.sms_updates ? el("div", { class: "acts" }, el("small", {}, "Order texts are on for this buyer."), B("They said no", () => act(o, "sms_no"), "q s"))
     : el("div", { class: "acts" }, el("small", {}, o.sms_asked ? "Buyer said no to texts." : "Ask: “May we text you updates about this order?”"), B("Said yes", () => act(o, "sms_yes"), "s"), !o.sms_asked && B("Said no", () => act(o, "sms_no"), "q s"));
