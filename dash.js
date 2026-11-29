@@ -130,7 +130,7 @@ function parseRoute() {
   route = { view: views[p[0]] && (isOwner() || !views[p[0]].owner) ? p[0] : "today", order: p[1] === "o" ? p[2] : null, customer: p[1] === "c" ? p[2] : null };
 }
 const PHONE = matchMedia("(max-width:860px)"), NARROW = matchMedia("(max-width:1199px)");      // phone layout; too narrow for the five-column board
-const findHint = () => PHONE.matches ? "Search orders" : "Search orders: name, phone, number, address, card";
+const findHint = () => PHONE.matches ? "Search" :"Search orders: name, phone, number, address, card";
 for (const m of [PHONE, NARROW]) m.addEventListener("change", () => { if (!home) return; const f = document.getElementById("find"); if (f) f.placeholder = findHint(); show(); });      // phone turned, window resized
 addEventListener("click", e => {       // a tap anywhere else closes the phone's "More" sheet
   const s = document.querySelector(".side.open"); if (s && !e.target.closest(".morebtn")) s.classList.remove("open"); });
@@ -155,8 +155,11 @@ function shell() {
       el("button", { class: "nav morebtn", type: "button", style: "order:40", "aria-label": "More sections", onclick: e => e.currentTarget.parentElement.classList.toggle("open") }, icon("more", 20), el("span", {}, "More")),
       el("div", { class: "sp", style: "order:50" })),
     el("main", {}, el("div", { class: "top" }, el("div", { class: "find" }, icon("search", 16), find), el("div", { class: "grow" }), el("span", { id: "mode" }),
-      el("button", { class: "btn s p", id: "newbtn", type: "button", title: "Type in a pickup or carry-out order", "aria-label": "New order", onclick: () => go("neworder") }, "+", el("span", { class: "hide-m" }, " New order")), el("button", { class: "pill", id: "health", type: "button", onclick: systemBox })), viewBox),
+      el("button", { class: "btn s p", id: "newbtn", type: "button", title: "Type in a pickup or carry-out order", "aria-label": "New order", onclick: () => go("neworder") }, "+", el("span", { class: "hide-m" }, " New order")),
+      el("button", { class: "rbtn", id: "refresh", type: "button", title: "Get the newest version of this app", "aria-label": "Refresh the app", onclick: refreshApp }, icon("refresh", 17)),
+      el("button", { class: "pill", id: "health", type: "button", onclick: systemBox })), viewBox),
     drawerBox);
+  appWatch();
 }
 function health() {
   const age = k => home.beats[k] ? (new Date(home.now) - new Date(home.beats[k].at)) / 60000 : 1e9, hour = shopHour();
@@ -1388,6 +1391,40 @@ views.activity = { title: "Activity", owner: true, mount(box) {
 } };
 
 // ------------------------------------------------------------------------------------------ system status
+// Refresh button (owner 2026-11-29: changes were not showing until the app was closed and reopened). A plain reload can
+// serve the copy the phone or the website host has kept for some minutes, so the button first fetches every file of
+// the page again past that kept copy, and only then reloads. A red dot on the button means the published version is
+// newer than the one running (looked at every 5 minutes and whenever the app comes back to the front).
+const appFiles = () => [location.pathname, ...[...document.querySelectorAll("script[src],link[rel=stylesheet][href]")].map(e => e.src || e.href).filter(u => u.startsWith(location.origin))];
+async function refreshApp() {
+  const typing = route.view === "neworder" && N.f && !N.cur && (N.f.first_name.trim() || N.f.items.some(i => i.name.trim()));
+  if (typing && !await ask("Refresh now?\n\nThe order you are typing has not been saved and will be cleared.", "Refresh")) return;
+  const b = document.getElementById("refresh");
+  if (b) { b.disabled = true; b.classList.add("spin"); }
+  try { await Promise.all(appFiles().map(u => fetch(u, { cache: "reload" }))); } catch (e) { /* offline: a plain reload is all that can be done */ }
+  location.reload();
+}
+const APPV = { mine: null, t: 0, told: false };
+async function appVersion(how) {       // a short fingerprint of dash.js: the kept copy ("force-cache") or the published one ("no-store")
+  const r = await fetch(new URL("dash.js", location.href), { method: how === "no-store" ? "HEAD" : "GET", cache: how });
+  return r.ok ? r.headers.get("etag") || r.headers.get("last-modified") || "" : "";
+}
+async function appCheck() {
+  try {
+    if (APPV.mine == null) APPV.mine = await appVersion("force-cache");
+    const now = await appVersion("no-store"), b = document.getElementById("refresh");
+    if (!b || !now || !APPV.mine || now === APPV.mine) return;
+    b.classList.add("new"); b.title = "A newer version is ready. Tap to refresh.";
+    if (!APPV.told) { APPV.told = true; toast("A newer version of the app is ready.", false, ["Refresh", refreshApp]); }
+  } catch (e) { /* offline, or the host hides these headers: the button still works */ }
+}
+function appWatch() {
+  if (APPV.t) return;
+  APPV.t = setInterval(appCheck, 300000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) appCheck(); });
+  setTimeout(appCheck, 4000);
+}
+
 function systemBox() {
   const h = health(), b = home.beats, line = (name, k, extra) => el("div", { class: "row" }, el("span", { class: "grow" }, name), el("span", { class: "sub" }, b[k] ? ago(b[k].at) + (extra || "") : "never"));
   modal("System status", el("p", { class: "sub" }, "The shop PC feeds this dashboard. If it is off or offline, new orders stop arriving here until it is back."),
