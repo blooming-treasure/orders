@@ -1001,6 +1001,12 @@ function drawDrawer() {
   const kv = pairs => el("dl", { class: "kv" }, pairs.filter(p => p && p[1] != null && p[1] !== "" && p[1] !== "$0.00").map(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]));
   const m = x.money || {};
   if (!drawer.note || drawer.noteFor !== o.id) { drawer.note = el("textarea", { class: "in", placeholder: "Add a note for the team (customers never see notes)", "aria-label": "Note" }); drawer.noteFor = o.id; drawer.bar = el("div"); }
+  const delMedia = async (f, why) => {        // delete one photo / video for good, after one question. true = it is gone
+    const what = f.type === "video" ? "video" : "photo";
+    if (!await ask((why ? why + "\n\n" : "") + `Delete this ${what} for good?\n\nIt leaves this order and the customer's tracking page right away. The shop PC then removes the stored file and its saved copy (within a few minutes, when it is on). This cannot be undone.`, "Yes, delete it")) return false;
+    try { o.media_list = await rpc("dash_media_delete", { p_id: f.id }); blobUrls.delete(f.path); drawer(); refresh().then(show).catch(() => {}); toast(what === "video" ? "Video deleted" : "Photo deleted"); return true; }
+    catch (e) { toast(e.message, true); return false; }
+  };
   const upload = kind => { pick.onchange = async () => { const files = [...pick.files]; pick.value = "";
     for (const [i, f] of files.entries()) { try { await uploadMedia(o.id, f, kind, "", p => drawer.bar.replaceChildren(el("small", {}, `Sending ${i + 1} of ${files.length}…`), el("div", { class: "bar2" }, el("i", { style: `width:${Math.round(p * 100)}%` })))); }
       catch (e) { toast(`${f.name}: ${e.message}`, true); } }
@@ -1056,10 +1062,10 @@ function drawDrawer() {
         x.banner.style && el("small", { class: "sub" }, x.banner.style),
         el("div", { class: "acts" }, ON_SHOP_PC && B([icon("ribbon", 15), " Print it in Ribbon Studio"], () => openStudio("ribbon", o.order), "s", { title: "Opens this order's banner in Ribbon Studio with the wording filled in. Check it, then print." }),
           el("small", { class: "sub" }, x.banner.printed ? "Printed " + fmtStamp(x.banner.printed) : "Not printed yet"))),
-      sec("Photos and videos", o.media_list.length ? el("div", { class: "tiles" }, o.media_list.map(mediaTile)) : el("small", { class: "sub" }, "Nothing added yet."), drawer.bar,
+      sec("Photos and videos", o.media_list.length ? el("div", { class: "tiles" }, o.media_list.map(f => mediaTile(f, delMedia))) : el("small", { class: "sub" }, "Nothing added yet."), drawer.bar,
         el("div", { class: "acts" }, B([icon("camera", 15), " Arrangement photo"], () => upload("bloom"), "s", { title: "The buyer sees this on the tracking page, and it marks the order ready." }),
           B("Delivery proof", () => upload("proof"), "s q"), B("Other", () => upload("other"), "s q")),
-        el("small", { class: "sub" }, "Photos are kept for good. Videos are compressed by the shop PC and also saved in its Blooming Treasure Orders folder.")),
+        el("small", { class: "sub" }, "Added the wrong one? Tap it, then Delete. Photos are otherwise kept for good. Videos are compressed by the shop PC and also saved in its Blooming Treasure Orders folder.")),
       sec("Items", (x.items || []).map(it => el("div", { class: "row" }, el("span", { class: "grow" }, (Number(it.qty) > 1 ? it.qty + " × " : "") + it.name), el("span", {}, money(it.amount)))),
         kv([["Products", money(m.product)], ["Delivery", money(m.delivery)], ["Wire relay", money(m.relay)], ["Tax", money(m.tax)], ["Discount", m.discount && Number(m.discount) ? "-" + money(m.discount) : ""], ["Tip", money(m.tip)],
           ["Total", el("b", {}, money(o.total))], ["Paid by", x.payment], ["Coupon", x.coupon], ["Taken by", x.taken_by], ["Occasion", o.occasion]])),
