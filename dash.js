@@ -701,6 +701,44 @@ form() {
       pics.length > 1 ? el("div", { class: "nthumbs" }, pics.map(x => el("button", { type: "button", class: x === it ? "on" : "", "aria-label": x.p.t, onclick: () => { active = f.items.indexOf(x); show(); } }, el("img", { src: x.p.i, alt: "" })))) : ""] : []));
   };
   const totals = () => { const t = nTotals(f); vItems.textContent = money(t.items); vTax.textContent = money(t.tax); vTotal.textContent = money(t.total); show(); };
+  // Address search (Google, through the shop PC: loop/app_orders.py addr_answer). Typing the street lists full
+  // addresses; picking one fills street, city, state and ZIP and, because Google says where it is, the delivery fee.
+  // With no Google key on the shop PC the first answer says "off" and the form stays as plain boxes.
+  const addrList = el("div", { class: "sugg", role: "listbox", "aria-label": "Addresses" });
+  addrList.hidden = true;
+  let street = null, addrT = 0, addrSeq = 0;
+  const addrKey = () => JSON.stringify({ street: f.to_addr.trim(), city: f.to_city.trim(), state: f.to_state.trim().toUpperCase(), zip: f.to_zip.trim() });
+  const addrSess = () => f.addrSess || (f.addrSess = (crypto.randomUUID ? crypto.randomUUID() : Date.now() + "-" + Math.random().toString(16).slice(2)).slice(0, 36));
+  const addrWait = async (id, my) => { for (let k = 0; k < 22; k++) { await new Promise(r => setTimeout(r, 300)); if (my !== addrSeq) return null; const a = await rpc("dash_addr_get", { p_id: id }); if (a) return a; } return null; };
+  const addrPick = async p => {
+    const my = ++addrSeq; addrList.hidden = true; f.to_addr = p.main; f.addrPicked = p.main; if (street) street.value = p.main; feeSay("Filling in the address…");
+    try {
+      const id = await rpc("dash_addr_ask", { p_kind: "pick", p_q: p.id, p_session: addrSess() }); f.addrSess = "";
+      const a = await addrWait(id, my);
+      if (!a || !a.street) return feeSay("");
+      Object.assign(f, { to_addr: a.street, addrPicked: a.street, to_city: a.city || f.to_city, to_state: a.state || f.to_state, to_zip: a.zip || f.to_zip });
+      if (a.name && !f.instr.includes(a.name)) f.instr = a.name + (f.instr.trim() ? ". " + f.instr.trim() : "");      // a hospital or funeral home: its name helps the driver
+      if (a.miles != null) { f.feeInfo = { miles: a.miles, fee: a.fee, note: a.note || "", approx: false }; f.feeKey = addrKey(); if (a.fee && !f.feeTyped) { f.fee = String(+a.fee); feeInput.value = f.fee; } }
+      drawWhen(); totals();
+    } catch (e) { feeSay(""); }
+  };
+  const addrSearch = () => {
+    clearTimeout(addrT);
+    const q = f.to_addr.trim();
+    if (N.addrOff || q.length < 4 || q === f.addrPicked) { addrList.hidden = true; return; }
+    addrT = setTimeout(async () => {
+      const my = ++addrSeq;
+      try {
+        const a = await addrWait(await rpc("dash_addr_ask", { p_kind: "suggest", p_q: q, p_session: addrSess() }), my);
+        if (!a || my !== addrSeq) return;
+        if (a.off) { N.addrOff = true; return; }
+        if (!(a.list || []).length || document.activeElement !== street) { addrList.hidden = true; return; }
+        addrList.replaceChildren(...a.list.map(p => el("button", { type: "button", class: "sopt", role: "option", onpointerdown: e => e.preventDefault(), onclick: () => addrPick(p) },
+          el("span", { class: "grow" }, el("span", { class: "amain" }, p.main), el("small", { class: "sub" }, p.rest)))), el("small", { class: "sub gattr" }, "powered by Google"));
+        addrList.hidden = false;
+      } catch (e) { /* the address can always be typed by hand */ }
+    }, 350);
+  };
   const side = () => { textRow.hidden = !usPhone(f.phone); totals(); feeAsk(); };
   const itemRow = (it, i) => {
     const list = el("div", { class: "sugg", role: "listbox", "aria-label": "Arrangements from the store" }), sizes = el("div", { class: "nvars" });
@@ -753,9 +791,10 @@ form() {
     const day = el("div", { class: "ngrid" },
       el("input", { class: "in", type: "date", value: f.date, min: shopToday(), "aria-label": what + " day", oninput: e => { f.date = e.target.value; } }),
       el("select", { class: "in", "aria-label": what + " time", onchange: e => { f.time = e.target.value; } }, N_TIMES[f.kind].map(t => el("option", { value: t, selected: t === f.time }, t || "Any time"))));
+    if (d) { street = inp("to_addr", "Street address", { maxlength: 100, autocomplete: "off", onblur: () => setTimeout(() => { addrList.hidden = true; }, 180) }); street.addEventListener("input", addrSearch); }
     when.replaceChildren(...(d ? [lab("Deliver to"), el("div", { class: "ngrid" },
       inp("to_name", "Recipient name", { maxlength: 60, autocomplete: "off" }), inp("to_phone", "Their phone", { inputmode: "tel", maxlength: 20, autocomplete: "off" }),
-      inp("to_addr", "Street address", { class: "in wide", maxlength: 100, autocomplete: "off" }),
+      el("div", { class: "nname wide" }, street, addrList),
       inp("to_apt", "Apt / room", { maxlength: 40, autocomplete: "off" }), inp("to_city", "City", { maxlength: 40, autocomplete: "off" }),
       inp("to_state", "State", { maxlength: 2, autocomplete: "off", autocapitalize: "characters" }), inp("to_zip", "ZIP", { inputmode: "numeric", maxlength: 5, autocomplete: "off" })),
       feeNote,
