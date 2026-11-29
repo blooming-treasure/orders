@@ -637,7 +637,11 @@ views.neworder = { title: "New order", mount(box) {
 }, update() { /* typing must not be disturbed: this screen repaints itself only when its own order changes */ },
 paintList() {
   const rows = N.list.filter(a => !N.cur || a.id !== N.cur.id).slice(0, 8);
-  this.listBox.replaceChildren(rows.length ? el("div", { class: "card", style: "margin-top:14px" }, el("h2", {}, "Typed in lately"), el("div", { class: "olist" }, rows.map(a =>
+  this.listBox.replaceChildren(rows.length ? el("div", { class: "card", style: "margin-top:14px" }, el("div", { class: "row nrec" }, el("h2", { class: "grow" }, "Recents"),
+      // Clear: finished orders leave this list (nothing is deleted; they stay under Orders). One still waiting for payment stays.
+      B("Clear", async () => { if (!await ask("Clear the Recents list?\n\nFinished orders leave this list; they stay under Orders. An order still waiting for payment stays here.", "Clear")) return;
+        try { const r = await call("dash_order_new_clear", {}); toast(r.cleared ? "Recents cleared." : "Nothing to clear: these are still waiting for payment."); nList(); } catch (e) { toast(e.message, true); } }, "s q")),
+      el("div", { class: "olist" }, rows.map(a =>
     prow("nrow", () => { N.cur = a; nWatch(); this.paint(); scrollTo(0, 0); }, [a.form.first_name, a.form.last_name].filter(Boolean).join(" "), a.shop.total ? money(a.shop.total) : "",
       (a.form.kind === "carryout" ? "Carry-out" : N_KIND[a.form.kind] + " " + (a.form.date ? fmtDate(a.form.date) : "")) + " · " + a.form.items.map(i => i.name).join(", "), "", N_STATE[a.state] + (a.shop.order ? " · " + a.shop.order : ""))))) : "");
 },
@@ -774,6 +778,9 @@ done() {
       el("div", { class: "acts" }, again)],
     a.state === "paid" && [el("p", { class: "npaid" }, icon("check", 22), ` Paid${s.how && s.how !== "card on Shopify" ? " (" + s.how + ")" : ""}. Order ${s.order || ""}`),
       el("small", { class: "sub" }, f.kind === "carryout" ? "It is in Shopify as paid and handed over, and shows under Orders within a minute." : "It is in Shopify and shows on the board within a minute."),
+      // The receipt goes out by itself: a text with the amount and the tracking link (loop/send.py), and Shopify's own email.
+      el("small", { class: "sub" }, "Receipt: " + (f.kind !== "carryout" && f.phone && f.text_ok ? "sent by text within a few minutes (between 8am and 8pm), with the link to follow the order." + (f.email ? " Shopify also emails one." : "")
+        : f.email ? "Shopify emails it to " + f.email + "." : "none goes out. There is no email on this order" + (f.kind === "carryout" ? "." : " and no mobile with a yes to texts."))),
       el("div", { class: "acts" }, again, B("Go to Today", () => go("today"), "q"))],
     (a.state === "cancelled" || a.state === "failed") && el("div", { class: "acts" }, again,
       // Edit: the same order back in the form, to fix what Shopify or the address check refused
