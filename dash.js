@@ -11,7 +11,7 @@ const EV = { "order.received": "Order received", "prep.started": "Started making
 const STEPS = ["prep.started", "order.ready", "pickup.ready", "delivery.out", "delivery.completed", "pickup.collected", "delivery.failed", "delivery.delayed"];   // what Undo can take back
 const SRC = { shopify: "website", hana: "Hana", hana_mark: "marked in Hana, not verified", shopify_mark: "marked in Shopify, not verified", burq: "Burq", driver: "driver", staff: "staff" };
 const MSG = { confirm_phone: "We have your order", bloom_reveal: "Arrangement photo", on_its_way: "On its way", delivered: "Delivered", delivery_problem: "Delivery problem",
-  pickup_ready: "Ready to collect", review_ask: "Review invitation", thank_you_15: "Thank-you 15% code" };
+  pickup_ready: "Ready to collect", review_ask: "Review invitation", review_nudge: "Review reminder", thank_you_15: "Thank-you 15% code" };
 const MSG_STATE = { shadow: "Recorded only", queued: "Waiting to send", sent: "Sent", skipped: "Skipped", failed: "Failed", held: "On hold" };
 const ACT = { "order.new": "Typed in a new order", "order.new.paid": "Marked a typed-in order paid", "order.new.cancel": "Cancelled a typed-in order", "order.new.text": "Texted a pay link",
   "order.new.email": "Emailed a pay link", "team.code": "Made an access code", "device.code": "Signed in with an access code", "device.first": "Signed in on a first device", "device.asked": "New device asked for access", "order.view": "Opened an order", "customer.view": "Opened a customer",
