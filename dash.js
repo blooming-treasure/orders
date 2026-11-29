@@ -534,7 +534,7 @@ const CAT = { items: [], got: 0 };
 const norm = s => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ'’]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 function catSet(list) {
   const seen = new Set(), all = (list || []).map(p => { const prices = (p.v || []).map(v => +v[1]).filter(isFinite); seen.add(norm(p.t));
-    return { t: p.t, i: p.i || "", v: p.v || [], w: norm(p.t).split(" "), from: prices.length ? Math.min(...prices) : 0, to: prices.length ? Math.max(...prices) : 0 }; });
+    return { t: p.t, h: p.h || "", i: p.i || "", o: p.o || [], v: p.v || [], w: norm(p.t).split(" "), from: prices.length ? Math.min(...prices) : 0, to: prices.length ? Math.max(...prices) : 0 }; });
   CAT.items = all.concat(ITEM_HINTS.filter(h => !seen.has(norm(h))).map(h => ({ t: h, i: "", v: [], w: norm(h).split(" "), from: 0, to: 0, plain: true })));
 }
 async function catLoad() {
@@ -542,6 +542,15 @@ async function catLoad() {
   if (Date.now() - CAT.got < 600000) return;
   CAT.got = Date.now();
   try { const c = await rpc("dash_catalog", {}); if (c && c.items && c.items.length) { catSet(c.items); try { localStorage.setItem("loop_catalog", JSON.stringify(c.items)); } catch (e) { /* fine without */ } } } catch (e) { CAT.got = 0; }
+}
+const bigPic = (src, w) => String(src || "").replace(/width=\d+/, "width=" + w);      // the same store picture, larger
+// An arrangement's choices the way the website shows them: one row per option (Size, then Presentation). Null when the
+// store's size names do not split cleanly into those options; the screen then falls back to one chip per size.
+function catGroups(p) {
+  const o = p.o || [];
+  if (!o.length || p.v.length < 2) return null;
+  const parts = p.v.map(v => String(v[0]).split(" / "));
+  return parts.some(x => x.length !== o.length) ? null : o.map((name, k) => ({ name, values: [...new Set(parts.map(x => x[k]))] }));
 }
 function near(a, b) {         // how many letters are wrong, missing, extra or swapped between two short words
   const m = a.length, n = b.length;
@@ -574,7 +583,7 @@ function catFind(text) {
   for (const p of CAT.items) {
     let total = 0;
     for (const q of qs) { let best = 0; p.w.forEach((w, k) => { const s = wordFit(q, w) - k * 0.01; if (s > best) best = s; }); if (best <= 0) { total = -1; break; } total += best; }
-    if (total > 0) out.push([total - p.w.length * 0.02 - (p.plain ? 0.5 : 0), p]);
+    if (total > 0) out.push([total - p.w.length * 0.02 - (p.plain ? 100 : 0), p]);         // the store's own arrangements always come before the plain words
   }
   return out.sort((x, y) => y[0] - x[0] || x[1].t.localeCompare(y[1].t)).slice(0, 7).map(x => x[1]);
 }
@@ -635,7 +644,21 @@ form() {
       el("input", { value: f.discount, inputmode: "decimal", maxlength: 8, placeholder: "0", "aria-label": "Discount in dollars", oninput: e => { f.discount = e.target.value; totals(); } }))),
     el("div", { class: "row" }, el("span", { class: "grow" }, "Tax (about 6%)"), vTax),
     el("div", { class: "row tot" }, el("span", { class: "grow" }, "Total"), vTotal));
-  const totals = () => { const t = nTotals(f); vItems.textContent = money(t.items); vTax.textContent = money(t.tax); vTotal.textContent = money(t.total); };
+  // The picture of the arrangement being sold. Wide screens: a panel beside the form (the item last touched, small
+  // pictures of the others under it). Phones: the panel is hidden and each item carries a small picture, tap = larger.
+  const showBox = el("aside", { class: "card nshow", hidden: true, "aria-label": "Picture of the arrangement" });
+  let active = 0, shown = "";
+  const show = () => {
+    const pics = f.items.filter(x => x.p && x.p.i), it = pics.includes(f.items[active]) ? f.items[active] : pics[0];
+    const sig = it ? JSON.stringify([it.p.t, it.size, it.price, pics.map(x => x.p.t)]) : "";
+    if (sig === shown) return;
+    shown = sig; showBox.hidden = !it;
+    showBox.replaceChildren(...(it ? [el("img", { src: bigPic(it.p.i, 900), alt: it.p.t }), el("b", {}, it.p.t),
+      el("span", { class: "sub" }, [it.size, num(it.price) ? money(num(it.price)) : ""].filter(Boolean).join(" · ")),
+      it.p.h ? el("a", { href: "https://bloomingtreasure.com/products/" + it.p.h, target: "_blank", rel: "noopener" }, "Open it on the website") : "",
+      pics.length > 1 ? el("div", { class: "nthumbs" }, pics.map(x => el("button", { type: "button", class: x === it ? "on" : "", "aria-label": x.p.t, onclick: () => { active = f.items.indexOf(x); show(); } }, el("img", { src: x.p.i, alt: "" })))) : ""] : []));
+  };
+  const totals = () => { const t = nTotals(f); vItems.textContent = money(t.items); vTax.textContent = money(t.tax); vTotal.textContent = money(t.total); show(); };
   const side = () => { textRow.hidden = !usPhone(f.phone); totals(); };
   const itemRow = (it, i) => {
     const list = el("div", { class: "sugg", role: "listbox", "aria-label": "Arrangements from the store" }), sizes = el("div", { class: "nvars" });
@@ -645,20 +668,37 @@ form() {
     const step = d => { it.qty = Math.min(99, Math.max(1, (parseInt(it.qty) || 1) + d)); qty.value = it.qty; totals(); };
     const close = () => { list.hidden = true; at = -1; name.setAttribute("aria-expanded", "false"); };
     const mark = () => [...list.children].forEach((b, k) => { b.classList.toggle("at", k === at); if (k === at) b.scrollIntoView({ block: "nearest" }); });
-    const drawSizes = () => { sizes.hidden = !it.p; sizes.replaceChildren(...(it.p ? it.p.v.map(v => el("button", { type: "button", class: "nvar" + (it.size === v[0] ? " on" : ""), "aria-pressed": String(it.size === v[0]),
-      onclick: () => { it.size = v[0]; it.name = (it.p.t + " - " + v[0]).slice(0, 120); name.value = it.name; it.price = String(+v[1]); price.value = it.price; drawSizes(); totals(); } }, v[0], el("b", {}, money(v[1])))) : [])); };
-    const pick = p => { it.name = p.t; name.value = p.t; it.size = ""; it.p = p.v.length > 1 ? p : null; if (p.v.length === 1) { it.price = String(+p.v[0][1]); price.value = it.price; } close(); drawSizes(); totals(); };
+    const pic = el("button", { type: "button", class: "npic", "aria-label": "See the picture larger", onclick: () => { const p = it.p; if (!p || !p.i) return;
+      const m = modal(p.t, el("img", { class: "npicbig", src: bigPic(p.i, 900), alt: p.t }), el("div", { class: "acts" }, B("Close", () => m.remove(), "q"))); } });
+    const drawPic = () => { const src = it.p && it.p.i; pic.hidden = !src; pic.replaceChildren(src ? el("img", { src, alt: "" }) : ""); };
+    const choose = v => { it.size = v[0]; it.name = (it.p.t + " - " + v[0]).slice(0, 120); name.value = it.name; it.price = String(+v[1]); price.value = it.price; drawSizes(); totals(); };
+    const chip = (v, text, on) => el("button", { type: "button", class: "nvar" + (on ? " on" : ""), "aria-pressed": String(on), onclick: () => choose(v) }, el("span", {}, text), el("b", {}, money(v[1])));
+    const drawSizes = () => {         // the website's look: "SIZE — STANDARD" over one row of equal buttons, then the next option
+      const p = it.p, many = !!p && p.v.length > 1, g = many ? catGroups(p) : null;
+      sizes.hidden = !many;
+      if (!many) return sizes.replaceChildren();
+      if (!g) return sizes.replaceChildren(el("div", { class: "nchips" }, p.v.map(v => chip(v, v[0], it.size === v[0]))));
+      const cur = (p.v.find(v => v[0] === it.size) || p.v[0])[0].split(" / ");
+      sizes.replaceChildren(...g.map((grp, k) => el("div", { class: "nopt" }, el("span", { class: "nlab" }, grp.name, it.size ? el("b", {}, " — " + cur[k]) : ""),
+        el("div", { class: "nseg", role: "group", "aria-label": grp.name }, grp.values.map(val => {
+          const want = cur.map((c, j) => j === k ? val : c).join(" / ");         // this choice, the other rows left as they are
+          return chip(p.v.find(x => x[0] === want) || p.v.find(x => x[0].split(" / ")[k] === val), val, !!it.size && cur[k] === val); })))));
+    };
+    const pick = p => { close(); active = i; it.p = p.plain ? null : p; it.size = ""; it.name = p.t; name.value = p.t; drawPic();
+      if (p.v.length > 1) return choose(p.v[0]);         // like the website: the first size is chosen to start with
+      if (p.v.length === 1) { it.price = String(+p.v[0][1]); price.value = it.price; } drawSizes(); totals(); };
     const open = () => { found = catFind(it.name); at = -1; if (!found.length || found.length === 1 && found[0].t === it.name.trim()) return close();
       list.replaceChildren(...found.map(p => el("button", { type: "button", class: "sopt", role: "option", onpointerdown: e => e.preventDefault(), onclick: () => pick(p) },
         p.i ? el("img", { src: p.i, alt: "", width: 40, height: 40, loading: "lazy" }) : el("span", { class: "noimg" }), el("span", { class: "grow" }, p.t), p.v.length ? el("b", {}, (p.v.length > 1 && p.from !== p.to ? "from " : "") + money(p.from)) : "")));
       list.hidden = false; name.setAttribute("aria-expanded", "true"); };
     const name = el("input", { class: "in", value: it.name, placeholder: "Item: type 3 letters of an arrangement", "aria-label": "Item " + (i + 1), maxlength: 120, autocomplete: "off", role: "combobox", "aria-expanded": "false", "aria-autocomplete": "list",
-      oninput: e => { it.name = e.target.value; if (it.p && !norm(it.name).startsWith(norm(it.p.t))) { it.p = null; it.size = ""; drawSizes(); } open(); },
+      onfocus: () => { if (active !== i) { active = i; show(); } },
+      oninput: e => { it.name = e.target.value; if (it.p && !norm(it.name).startsWith(norm(it.p.t))) { it.p = null; it.size = ""; drawSizes(); drawPic(); show(); } open(); },
       onkeydown: e => { if (list.hidden) return; if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); at = (at + (e.key === "ArrowDown" ? 1 : -1) + found.length) % found.length; mark(); }
         else if (e.key === "Enter" && at >= 0) { e.preventDefault(); pick(found[at]); } else if (e.key === "Escape") { e.stopPropagation(); close(); } },
       onblur: () => setTimeout(close, 160) });
-    list.hidden = true; drawSizes();
-    return el("div", { class: "nitem" + (f.items.length > 1 ? " multi" : "") }, el("div", { class: "nname" }, name, list),
+    list.hidden = true; drawSizes(); drawPic();
+    return el("div", { class: "nitem" + (f.items.length > 1 ? " multi" : "") }, el("div", { class: "nname" }, pic, name, list),
       el("div", { class: "nqty" }, el("button", { type: "button", "aria-label": "One less", onclick: () => step(-1) }, "−"), qty, el("button", { type: "button", "aria-label": "One more", onclick: () => step(1) }, "+")),
       el("label", { class: "nbox" }, el("span", {}, "$"), price),
       f.items.length > 1 ? el("button", { class: "btn s q", type: "button", "aria-label": "Remove this item", onclick: () => { f.items.splice(i, 1); drawItems(); totals(); } }, icon("close", 14)) : null, sizes);
@@ -670,7 +710,7 @@ form() {
   const kind = el("div", { class: "nkind", role: "tablist" }, [["pickup", "Pickup later"], ["carryout", "Carry-out now"]].map(([v, t]) =>
     el("button", { type: "button", role: "tab", "aria-selected": String(f.kind === v), onclick: e => { f.kind = v; for (const b of kind.children) b.setAttribute("aria-selected", String(b === e.currentTarget)); drawWhen(); } }, t)));
   textRow.append(el("input", { type: "checkbox", checked: f.text_ok, onchange: e => { f.text_ok = e.target.checked; } }), "They said yes to texts about this order (ask first)");
-  this.main.replaceChildren(el("div", { class: "card nform" }, kind,
+  this.main.replaceChildren(el("div", { class: "nwrap" }, el("div", { class: "card nform" }, kind,
     el("div", { class: "nsec" }, lab("Customer"), el("div", { class: "ngrid" }, inp("first_name", "First name", { maxlength: 40, autocomplete: "off" }), inp("last_name", "Last name", { maxlength: 40, autocomplete: "off" }),
       inp("phone", "Mobile", { inputmode: "tel", maxlength: 20, autocomplete: "off" }), inp("email", "Email (optional)", { inputmode: "email", maxlength: 120, autocomplete: "off", autocapitalize: "none" })), textRow),
     when,
@@ -679,7 +719,7 @@ form() {
     el("div", { class: "nsec" }, lab("Card message and notes"),
       el("textarea", { class: "in", placeholder: "Card message (optional)", "aria-label": "Card message", maxlength: 600, oninput: e => { f.card = e.target.value; } }, f.card),
       el("textarea", { class: "in", placeholder: "Notes for the shop (optional)", "aria-label": "Notes for the shop", maxlength: 600, style: "min-height:44px", oninput: e => { f.notes = e.target.value; } }, f.notes)),
-    sum, el("div", { class: "acts" }, B("Save and take payment", nSave, "p"), B("Clear", () => { N.f = blankOrder(); this.form(); }, "q"))));
+    sum, el("div", { class: "acts" }, B("Save and take payment", nSave, "p"), B("Clear", () => { N.f = blankOrder(); this.form(); }, "q"))), showBox));
   drawItems(); drawWhen(); side();
 },
 done() {
