@@ -526,7 +526,58 @@ views.orders = { title: "Orders", mount(box) {
 // Type the order here; the shop PC turns it into a Shopify draft order and hands back a secure pay link. The card is
 // typed on Shopify's own page (never in this app), or the order is marked paid by cash / other. Once paid it is a normal
 // Shopify order and shows on the board within a minute (pickup = listed as a phone order, carry-out = as a walk-in).
-const ITEM_HINTS = ["Florist Choice", "Dozen roses", "Wrapped bouquet", "Vase arrangement", "Vase", "Plant", "Balloon", "Chocolates", "Custom Banner", "Sympathy arrangement"];
+// The store's arrangements (name, sizes, prices, small picture), copied to the database by the shop PC. Typing three
+// letters of an item suggests them; small spelling slips are forgiven (one wrong, missing or swapped letter in a
+// short word, two in a long one). A few everyday words without a price stay as a fallback.
+const ITEM_HINTS = ["Florist Choice", "Dozen roses", "Wrapped bouquet", "Vase arrangement", "Vase", "Plant", "Balloon", "Chocolates", "Sympathy arrangement"];
+const CAT = { items: [], got: 0 };
+const norm = s => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ'’]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+function catSet(list) {
+  const seen = new Set(), all = (list || []).map(p => { const prices = (p.v || []).map(v => +v[1]).filter(isFinite); seen.add(norm(p.t));
+    return { t: p.t, i: p.i || "", v: p.v || [], w: norm(p.t).split(" "), from: prices.length ? Math.min(...prices) : 0, to: prices.length ? Math.max(...prices) : 0 }; });
+  CAT.items = all.concat(ITEM_HINTS.filter(h => !seen.has(norm(h))).map(h => ({ t: h, i: "", v: [], w: norm(h).split(" "), from: 0, to: 0, plain: true })));
+}
+async function catLoad() {
+  if (!CAT.items.length) { let kept = []; try { kept = JSON.parse(localStorage.getItem("loop_catalog") || "[]"); } catch (e) { /* no saved copy */ } catSet(kept); }
+  if (Date.now() - CAT.got < 600000) return;
+  CAT.got = Date.now();
+  try { const c = await rpc("dash_catalog", {}); if (c && c.items && c.items.length) { catSet(c.items); try { localStorage.setItem("loop_catalog", JSON.stringify(c.items)); } catch (e) { /* fine without */ } } } catch (e) { CAT.got = 0; }
+}
+function near(a, b) {         // how many letters are wrong, missing, extra or swapped between two short words
+  const m = a.length, n = b.length;
+  let p2 = null, p = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    const c = [i];
+    for (let j = 1; j <= n; j++) {
+      let v = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (p2 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) v = Math.min(v, p2[j - 2] + 1);
+      c[j] = v;
+    }
+    p2 = p; p = c;
+  }
+  return p[n];
+}
+function wordFit(q, w) {      // how well a typed word fits one word of a name; 0 = not at all
+  if (w === q) return 4;
+  if (w.startsWith(q)) return 3;
+  if (q.length >= 3 && w.includes(q)) return 2;
+  const slack = q.length <= 3 ? 0 : q.length <= 6 ? 1 : 2;
+  if (!slack || w[0] !== q[0] && q.length < 6) return 0;
+  let best = 9;
+  for (const L of [q.length - 1, q.length, q.length + 1]) if (L > 1 && L <= w.length) best = Math.min(best, near(q, w.slice(0, L)));
+  return best <= slack ? 1.6 - best * 0.4 : 0;
+}
+function catFind(text) {
+  const qs = norm(text).split(" ").filter(Boolean);
+  if (qs.join("").length < 3) return [];
+  const out = [];
+  for (const p of CAT.items) {
+    let total = 0;
+    for (const q of qs) { let best = 0; p.w.forEach((w, k) => { const s = wordFit(q, w) - k * 0.01; if (s > best) best = s; }); if (best <= 0) { total = -1; break; } total += best; }
+    if (total > 0) out.push([total - p.w.length * 0.02 - (p.plain ? 0.5 : 0), p]);
+  }
+  return out.sort((x, y) => y[0] - x[0] || x[1].t.localeCompare(y[1].t)).slice(0, 7).map(x => x[1]);
+}
 const blankOrder = () => ({ kind: "pickup", first_name: "", last_name: "", phone: "", email: "", text_ok: false, date: shopToday(), time: "", items: [{ name: "", price: "", qty: 1 }], card: "", notes: "", discount: "" });
 const N = { f: null, cur: null, list: [], t: 0, since: 0 };
 const shopToday = () => new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10);       // the shop's day, near enough for a default
@@ -563,8 +614,8 @@ function nPaidHow() {
 views.neworder = { title: "New order", mount(box) {
   if (!N.f) N.f = blankOrder();
   this.main = el("div"); this.listBox = el("div");
-  box.append(el("h1", {}, "New order"), el("p", { class: "sub" }, "For pickup and carry-out orders. The card is typed on Shopify's secure page, never here."), this.main, this.listBox);
-  this.paint(); nList(); if (N.cur) nWatch();
+  box.append(el("h1", {}, "New order"), el("p", { class: "sub" }, "Pickup and carry-out. The card is typed on Shopify's secure page."), this.main, this.listBox);
+  this.paint(); nList(); catLoad(); if (N.cur) nWatch();
 }, update() { /* typing must not be disturbed: this screen repaints itself only when its own order changes */ },
 paintList() {
   const rows = N.list.filter(a => !N.cur || a.id !== N.cur.id).slice(0, 8);
@@ -574,30 +625,60 @@ paintList() {
 },
 paint() { if (N.cur) this.done(); else this.form(); this.paintList(); },
 form() {
-  const f = N.f, sum = el("div", { class: "nsum" }), textRow = el("label", { class: "row check" }), rows = el("div", { class: "nitems" }), when = el("div", { class: "ngrid" });
+  const f = N.f, textRow = el("label", { class: "row check" }), rows = el("div", { class: "nitems" }), when = el("div", { class: "nsec" });
+  const lab = t => el("b", { class: "nlab" }, t);
   const inp = (key, ph, more = {}) => el("input", { class: "in", value: f[key], placeholder: ph, "aria-label": ph, oninput: e => { f[key] = e.target.value; side(); }, ...more });
-  const totals = () => { const t = nTotals(f); sum.replaceChildren(el("span", {}, "Items ", el("b", {}, money(t.items))), t.off ? el("span", {}, "Discount ", el("b", {}, "-" + money(t.off))) : "", el("span", {}, "Tax (6%) ", el("b", {}, money(t.tax))), el("span", { class: "tot" }, "Total ", el("b", {}, money(t.total)))); };
+  const vItems = el("b", {}), vTax = el("b", {}), vTotal = el("b", {});
+  const sum = el("div", { class: "nsum" },
+    el("div", { class: "row" }, el("span", { class: "grow" }, "Items"), vItems),
+    el("label", { class: "row" }, el("span", { class: "grow" }, "Discount"), el("span", { class: "nbox" }, el("span", {}, "−$"),
+      el("input", { value: f.discount, inputmode: "decimal", maxlength: 8, placeholder: "0", "aria-label": "Discount in dollars", oninput: e => { f.discount = e.target.value; totals(); } }))),
+    el("div", { class: "row" }, el("span", { class: "grow" }, "Tax (about 6%)"), vTax),
+    el("div", { class: "row tot" }, el("span", { class: "grow" }, "Total"), vTotal));
+  const totals = () => { const t = nTotals(f); vItems.textContent = money(t.items); vTax.textContent = money(t.tax); vTotal.textContent = money(t.total); };
   const side = () => { textRow.hidden = !usPhone(f.phone); totals(); };
-  const drawItems = () => rows.replaceChildren(...f.items.map((it, i) => el("div", { class: "nitem" },
-    el("input", { class: "in", value: it.name, placeholder: "Item", "aria-label": "Item " + (i + 1), list: "nhints", maxlength: 120, oninput: e => { it.name = e.target.value; } }),
-    el("input", { class: "in", value: it.qty, inputmode: "numeric", "aria-label": "How many", title: "How many", maxlength: 2, oninput: e => { it.qty = e.target.value; totals(); } }),
-    el("input", { class: "in", value: it.price, inputmode: "decimal", placeholder: "$", "aria-label": "Price of item " + (i + 1), maxlength: 8, oninput: e => { it.price = e.target.value; totals(); } }),
-    f.items.length > 1 ? el("button", { class: "btn s q", type: "button", "aria-label": "Remove this item", onclick: () => { f.items.splice(i, 1); drawItems(); totals(); } }, icon("close", 14)) : el("span"))));
-  const drawWhen = () => { when.hidden = f.kind !== "pickup"; when.replaceChildren(
-    el("label", { class: "f" }, "Pickup day", el("input", { class: "in", type: "date", value: f.date, min: shopToday(), oninput: e => { f.date = e.target.value; } })),
-    el("label", { class: "f" }, "Around", el("select", { class: "in", onchange: e => { f.time = e.target.value; } }, ["", "9:00 AM", "10:00 AM", "11:00 AM", "12:00 PM", "1:00 PM", "2:00 PM", "3:00 PM", "4:00 PM", "5:00 PM", "6:00 PM"].map(t => el("option", { value: t, selected: t === f.time }, t || "Any time"))))); };
+  const itemRow = (it, i) => {
+    const list = el("div", { class: "sugg", role: "listbox", "aria-label": "Arrangements from the store" }), sizes = el("div", { class: "nvars" });
+    let found = [], at = -1;
+    const price = el("input", { value: it.price, inputmode: "decimal", placeholder: "0", "aria-label": "Price of item " + (i + 1), maxlength: 8, oninput: e => { it.price = e.target.value; totals(); } });
+    const qty = el("input", { value: it.qty, inputmode: "numeric", "aria-label": "How many", maxlength: 2, oninput: e => { it.qty = e.target.value; totals(); } });
+    const step = d => { it.qty = Math.min(99, Math.max(1, (parseInt(it.qty) || 1) + d)); qty.value = it.qty; totals(); };
+    const close = () => { list.hidden = true; at = -1; name.setAttribute("aria-expanded", "false"); };
+    const mark = () => [...list.children].forEach((b, k) => { b.classList.toggle("at", k === at); if (k === at) b.scrollIntoView({ block: "nearest" }); });
+    const drawSizes = () => { sizes.hidden = !it.p; sizes.replaceChildren(...(it.p ? it.p.v.map(v => el("button", { type: "button", class: "nvar" + (it.size === v[0] ? " on" : ""), "aria-pressed": String(it.size === v[0]),
+      onclick: () => { it.size = v[0]; it.name = (it.p.t + " - " + v[0]).slice(0, 120); name.value = it.name; it.price = String(+v[1]); price.value = it.price; drawSizes(); totals(); } }, v[0], el("b", {}, money(v[1])))) : [])); };
+    const pick = p => { it.name = p.t; name.value = p.t; it.size = ""; it.p = p.v.length > 1 ? p : null; if (p.v.length === 1) { it.price = String(+p.v[0][1]); price.value = it.price; } close(); drawSizes(); totals(); };
+    const open = () => { found = catFind(it.name); at = -1; if (!found.length || found.length === 1 && found[0].t === it.name.trim()) return close();
+      list.replaceChildren(...found.map(p => el("button", { type: "button", class: "sopt", role: "option", onpointerdown: e => e.preventDefault(), onclick: () => pick(p) },
+        p.i ? el("img", { src: p.i, alt: "", width: 40, height: 40, loading: "lazy" }) : el("span", { class: "noimg" }), el("span", { class: "grow" }, p.t), p.v.length ? el("b", {}, (p.v.length > 1 && p.from !== p.to ? "from " : "") + money(p.from)) : "")));
+      list.hidden = false; name.setAttribute("aria-expanded", "true"); };
+    const name = el("input", { class: "in", value: it.name, placeholder: "Item: type 3 letters of an arrangement", "aria-label": "Item " + (i + 1), maxlength: 120, autocomplete: "off", role: "combobox", "aria-expanded": "false", "aria-autocomplete": "list",
+      oninput: e => { it.name = e.target.value; if (it.p && !norm(it.name).startsWith(norm(it.p.t))) { it.p = null; it.size = ""; drawSizes(); } open(); },
+      onkeydown: e => { if (list.hidden) return; if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); at = (at + (e.key === "ArrowDown" ? 1 : -1) + found.length) % found.length; mark(); }
+        else if (e.key === "Enter" && at >= 0) { e.preventDefault(); pick(found[at]); } else if (e.key === "Escape") { e.stopPropagation(); close(); } },
+      onblur: () => setTimeout(close, 160) });
+    list.hidden = true; drawSizes();
+    return el("div", { class: "nitem" + (f.items.length > 1 ? " multi" : "") }, el("div", { class: "nname" }, name, list),
+      el("div", { class: "nqty" }, el("button", { type: "button", "aria-label": "One less", onclick: () => step(-1) }, "−"), qty, el("button", { type: "button", "aria-label": "One more", onclick: () => step(1) }, "+")),
+      el("label", { class: "nbox" }, el("span", {}, "$"), price),
+      f.items.length > 1 ? el("button", { class: "btn s q", type: "button", "aria-label": "Remove this item", onclick: () => { f.items.splice(i, 1); drawItems(); totals(); } }, icon("close", 14)) : null, sizes);
+  };
+  const drawItems = () => rows.replaceChildren(...f.items.map(itemRow));
+  const drawWhen = () => { when.hidden = f.kind !== "pickup"; when.replaceChildren(lab("Pickup"), el("div", { class: "ngrid" },
+    el("input", { class: "in", type: "date", value: f.date, min: shopToday(), "aria-label": "Pickup day", oninput: e => { f.date = e.target.value; } }),
+    el("select", { class: "in", "aria-label": "Pickup time", onchange: e => { f.time = e.target.value; } }, ["", "9:00 AM", "10:00 AM", "11:00 AM", "12:00 PM", "1:00 PM", "2:00 PM", "3:00 PM", "4:00 PM", "5:00 PM", "6:00 PM"].map(t => el("option", { value: t, selected: t === f.time }, t || "Any time"))))); };
   const kind = el("div", { class: "nkind", role: "tablist" }, [["pickup", "Pickup later"], ["carryout", "Carry-out now"]].map(([v, t]) =>
     el("button", { type: "button", role: "tab", "aria-selected": String(f.kind === v), onclick: e => { f.kind = v; for (const b of kind.children) b.setAttribute("aria-selected", String(b === e.currentTarget)); drawWhen(); } }, t)));
   textRow.append(el("input", { type: "checkbox", checked: f.text_ok, onchange: e => { f.text_ok = e.target.checked; } }), "They said yes to texts about this order (ask first)");
   this.main.replaceChildren(el("div", { class: "card nform" }, kind,
-    el("div", { class: "ngrid" }, inp("first_name", "First name", { maxlength: 40, autocomplete: "off" }), inp("last_name", "Last name", { maxlength: 40, autocomplete: "off" }),
-      inp("phone", "Mobile", { inputmode: "tel", maxlength: 20, autocomplete: "off" }), inp("email", "Email (optional)", { inputmode: "email", maxlength: 120, autocomplete: "off", autocapitalize: "none" })),
-    textRow, when,
-    el("b", { class: "nlab" }, "What they are buying"), el("datalist", { id: "nhints" }, ITEM_HINTS.map(h => el("option", { value: h }))), rows,
-    el("div", { class: "row" }, B("+ Add an item", () => { f.items.push({ name: "", price: "", qty: 1 }); drawItems(); rows.lastChild.firstChild.focus(); }, "s q"), el("div", { class: "grow" }),
-      el("label", { class: "row ndisc" }, "Discount $", el("input", { class: "in", value: f.discount, inputmode: "decimal", maxlength: 8, "aria-label": "Discount in dollars", oninput: e => { f.discount = e.target.value; totals(); } }))),
-    el("textarea", { class: "in", placeholder: "Card message (optional)", "aria-label": "Card message", maxlength: 600, oninput: e => { f.card = e.target.value; } }, f.card),
-    el("textarea", { class: "in", placeholder: "Notes for the shop (optional)", "aria-label": "Notes for the shop", maxlength: 600, style: "min-height:44px", oninput: e => { f.notes = e.target.value; } }, f.notes),
+    el("div", { class: "nsec" }, lab("Customer"), el("div", { class: "ngrid" }, inp("first_name", "First name", { maxlength: 40, autocomplete: "off" }), inp("last_name", "Last name", { maxlength: 40, autocomplete: "off" }),
+      inp("phone", "Mobile", { inputmode: "tel", maxlength: 20, autocomplete: "off" }), inp("email", "Email (optional)", { inputmode: "email", maxlength: 120, autocomplete: "off", autocapitalize: "none" })), textRow),
+    when,
+    el("div", { class: "nsec" }, lab("What they are buying"), rows,
+      el("div", { class: "row" }, B("+ Add an item", () => { f.items.push({ name: "", price: "", qty: 1 }); drawItems(); rows.lastChild.querySelector("input").focus(); }, "s q"))),
+    el("div", { class: "nsec" }, lab("Card message and notes"),
+      el("textarea", { class: "in", placeholder: "Card message (optional)", "aria-label": "Card message", maxlength: 600, oninput: e => { f.card = e.target.value; } }, f.card),
+      el("textarea", { class: "in", placeholder: "Notes for the shop (optional)", "aria-label": "Notes for the shop", maxlength: 600, style: "min-height:44px", oninput: e => { f.notes = e.target.value; } }, f.notes)),
     sum, el("div", { class: "acts" }, B("Save and take payment", nSave, "p"), B("Clear", () => { N.f = blankOrder(); this.form(); }, "q"))));
   drawItems(); drawWhen(); side();
 },
@@ -607,21 +688,25 @@ done() {
   const line = (k, v, cls) => el("div", { class: "row " + (cls || "") }, el("span", { class: "grow" }, k), el("b", {}, v));
   const again = B("New order", () => { clearInterval(N.t); N.cur = null; this.paint(); nList(); }, a.state === "drafted" || waiting ? "q" : "p");
   this.main.replaceChildren(el("div", { class: "card ndone" },
-    el("div", { class: "row" }, el("h2", { class: "grow", style: "margin:0" }, who + " · " + (f.kind === "carryout" ? "Carry-out" : "Pickup" + (f.date ? " " + fmtDate(f.date) : "") + (f.time ? ", " + f.time : ""))),
+    el("div", { class: "nhead" }, el("div", { class: "grow" }, el("b", {}, who), el("small", { class: "sub" }, f.kind === "carryout" ? "Carry-out" : "Pickup" + (f.date ? " " + fmtDate(f.date) : "") + (f.time ? ", " + f.time : ""))),
       el("span", { class: "tag " + (a.state === "paid" ? "" : a.state === "failed" || a.state === "cancelled" ? "b" : "w") }, N_STATE[a.state])),
     el("div", { class: "nlines" }, f.items.map(i => line((i.qty > 1 ? i.qty + " × " : "") + i.name, money(num(i.price) * i.qty))), est.off ? line("Discount", "-" + money(est.off)) : "",
       line("Tax", s.tax != null ? money(s.tax) : "about " + money(est.tax)), line("Total", s.total != null ? money(s.total) : "about " + money(est.total), "tot")),
     waiting && el("p", { class: "sub", style: "margin:0" }, slow ? "This is taking longer than usual. The shop PC makes the Shopify order: is it on?" : "Making the order in Shopify. A few seconds…"),
     a.state === "failed" && el("p", { class: "bad", style: "margin:0" }, s.error || "It could not be made in Shopify."),
     s.error && a.state === "drafted" && el("small", { class: "bad" }, s.error),
-    a.state === "drafted" && [el("div", { class: "acts" },
-        el("a", { class: "btn p", href: s.pay_url, target: "_blank", rel: "noopener" }, "Take the card now"),
-        f.phone && f.text_ok && B(asks.text === "sent" ? "Pay link texted ✓" : asks.text === "wanted" ? "Texting…" : "Text the pay link", () => nDo("text"), "", { disabled: asks.text === "wanted" }),
-        f.email && B(asks.email === "sent" ? "Pay link emailed ✓" : asks.email === "wanted" ? "Emailing…" : "Email the pay link", () => nDo("email"), "", { disabled: asks.email === "wanted" }),
-        B("Copy the pay link", () => copyText(s.pay_url, "Pay link"), "q")),
-      el("small", { class: "sub" }, "“Take the card now” opens Shopify's secure pay page: type the card there. This screen turns to Paid by itself." + (asks.text && /^not sent/.test(asks.text) ? " The text could not be sent (" + asks.text.slice(10) + ")." : "")),
-      el("div", { class: "acts" }, B(asks.paid ? "Marking it paid…" : "Paid by cash / other", nPaidHow, "s", { disabled: !!asks.paid && asks.paid !== "not done" }),
-        B(asks.cancel === true ? "Cancelling…" : "Cancel this order", async () => await ask("Cancel this order? The pay link stops working.", "Cancel the order") && nDo("cancel"), "s d", { disabled: asks.cancel === true }), again)],
+    a.state === "drafted" && [
+      // skip_shop_pay: without it a browser that is signed in to Shop Pay opens the page with ITS OWN saved card
+      // (on the shop PC: the owner's) one click from "Pay now". The texted / emailed link stays plain for customers.
+      el("a", { class: "btn p ncard", href: s.pay_url + (s.pay_url.includes("?") ? "&" : "?") + "skip_shop_pay=true", target: "_blank", rel: "noopener" }, "Card"),
+      el("small", { class: "sub" }, "Opens Shopify's secure page, already filled in: type the card number, expiry, security code and the name on the card, then Pay now. This screen turns to Paid by itself." + (asks.text && /^not sent/.test(asks.text) ? " The text could not be sent (" + asks.text.slice(10) + ")." : "")),
+      el("div", { class: "nsend" },
+        f.phone && f.text_ok && B(asks.text === "sent" ? "Texted ✓" : asks.text === "wanted" ? "Texting…" : "Text pay link", () => nDo("text"), "", { disabled: asks.text === "wanted" }),
+        f.email && B(asks.email === "sent" ? "Emailed ✓" : asks.email === "wanted" ? "Emailing…" : "Email pay link", () => nDo("email"), "", { disabled: asks.email === "wanted" }),
+        B("Copy pay link", () => copyText(s.pay_url, "Pay link"), "")),
+      el("div", { class: "nsend" }, B(asks.paid ? "Marking it paid…" : "Paid by cash / other", nPaidHow, "", { disabled: !!asks.paid && asks.paid !== "not done" }),
+        B(asks.cancel === true ? "Cancelling…" : "Cancel order", async () => await ask("Cancel this order? The pay link stops working.", "Cancel the order") && nDo("cancel"), "d", { disabled: asks.cancel === true })),
+      el("div", { class: "acts" }, again)],
     a.state === "paid" && [el("p", { class: "npaid" }, icon("check", 22), ` Paid${s.how && s.how !== "card on Shopify" ? " (" + s.how + ")" : ""}. Order ${s.order || ""}`),
       el("small", { class: "sub" }, f.kind === "carryout" ? "It is in Shopify as paid and handed over, and shows under Orders within a minute." : "It is in Shopify and shows on the board within a minute."),
       el("div", { class: "acts" }, again, B("Go to Today", () => go("today"), "q"))],

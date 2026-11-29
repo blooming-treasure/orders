@@ -399,25 +399,57 @@ svg .hit:hover,svg .hit:focus-visible{fill:rgba(13,27,20,.05)}
 .bigcode{font:700 2.3rem/1.2 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.12em;text-align:center;color:var(--ink);background:var(--cream);border:1px solid var(--line);border-radius:14px;padding:16px 8px;user-select:all}
 /* ---- New order (pickup + carry-out) ---- */
 #newbtn{white-space:nowrap;flex:none}
-.nform,.ndone{display:flex;flex-direction:column;gap:10px;max-width:720px}
+.nform,.ndone{display:flex;flex-direction:column;gap:14px;max-width:720px}
 .nkind{display:grid;grid-template-columns:1fr 1fr;gap:3px;background:var(--cream);border:1px solid var(--line);border-radius:12px;padding:3px}
 .nkind button{border:0;background:none;border-radius:9px;padding:9px 6px;font:inherit;font-weight:600;color:var(--ink);cursor:pointer}
 .nkind button[aria-selected=true]{background:var(--green);color:#fff}
+.nsec{display:flex;flex-direction:column;gap:8px}.nsec[hidden]{display:none}
+.nlab{font-size:.74rem;letter-spacing:.07em;text-transform:uppercase;color:var(--mute);font-weight:700}
 .ngrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.ngrid[hidden]{display:none}
-.ngrid .in,.nform textarea.in{width:100%;min-width:0}
-.nlab{font-size:.82rem;color:var(--mute);margin-top:2px}
-.nitems{display:flex;flex-direction:column;gap:6px}
-.nitem{display:grid;grid-template-columns:minmax(0,1fr) 52px 84px 36px;gap:6px;align-items:center}
-.nitem .in{width:100%;min-width:0}.nitem .in:nth-child(2),.nitem .in:nth-child(3){text-align:right}
-.ndisc{gap:6px;font-size:.85rem;color:var(--mute);font-weight:600}.ndisc .in{width:84px;text-align:right}
-.nsum{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:baseline;border-top:1px solid var(--line);padding-top:10px;color:var(--mute);font-size:.9rem}
-.nsum b{color:var(--ink)}.nsum .tot{margin-left:auto;font-size:1.05rem;color:var(--ink)}.nsum .tot b{font-size:1.25rem;color:var(--green)}
-.nlines{display:flex;flex-direction:column;gap:4px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:8px 0}
-.nlines .tot{font-size:1.15rem}.nlines .tot b{color:var(--green)}
+.nform .in{width:100%;min-width:0;min-height:44px;font-weight:400;color:var(--ink);box-sizing:border-box}
+.nform select.in,.nform input[type=date].in{height:44px;appearance:auto}
+.nform .check{font-size:.9rem;color:var(--ink);flex-wrap:nowrap;align-items:flex-start;gap:8px}.nform .check[hidden]{display:none}
+.nform .check input{width:20px;height:20px;flex:none;margin:1px 0 0;accent-color:var(--green)}
+.nitems{display:flex;flex-direction:column;gap:10px}
+.nitem{display:grid;grid-template-columns:minmax(0,1fr) 118px 112px;gap:6px;align-items:center}
+.nitem.multi{grid-template-columns:minmax(0,1fr) 118px 112px 40px}
+.nitem>.btn{width:40px;height:40px;padding:0;justify-self:end}
+.nname{position:relative;min-width:0}
+.nqty{display:grid;grid-template-columns:38px minmax(0,1fr) 38px;height:44px;border:1px solid var(--line);border-radius:10px;background:var(--white);overflow:hidden}
+.nqty button{border:0;background:none;font:inherit;font-size:1.25rem;line-height:1;color:var(--green);cursor:pointer;padding:0}
+.nqty button:active{background:var(--cream)}
+.nqty input,.nbox input{border:0;background:none;font:inherit;font-size:16px;color:var(--ink);min-width:0;width:100%;height:100%;padding:0;outline:0}
+.nqty input{text-align:center;font-weight:600}
+.nbox{display:flex;align-items:center;gap:4px;height:44px;border:1px solid var(--line);border-radius:10px;background:var(--white);padding:0 11px;color:var(--mute)}
+.nbox input{text-align:right;font-weight:600}
+.nqty:focus-within,.nbox:focus-within{border-color:var(--green);box-shadow:0 0 0 3px rgba(18,183,106,.18)}
+.nvars{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px}.nvars[hidden]{display:none}
+.nvar{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);background:var(--white);border-radius:999px;padding:7px 12px;font:inherit;font-size:.86rem;color:var(--ink);cursor:pointer;min-height:38px}
+.nvar b{color:var(--green)}.nvar.on{background:var(--green);border-color:var(--green);color:#fff}.nvar.on b{color:#fff}
+.sugg{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:40;background:var(--white);border:1px solid var(--line);border-radius:12px;box-shadow:0 14px 34px rgba(13,27,20,.18);max-height:300px;overflow:auto;padding:4px}
+.sugg[hidden]{display:none}
+.sopt{display:flex;align-items:center;gap:10px;width:100%;border:0;background:none;padding:6px 8px;border-radius:8px;font:inherit;color:var(--ink);text-align:left;cursor:pointer;min-height:52px}
+.sopt:hover,.sopt.at{background:var(--cream)}
+.sopt img,.sopt .noimg{width:40px;height:40px;border-radius:8px;object-fit:cover;background:var(--cream);flex:none}
+.sopt .grow{min-width:0}.sopt b{white-space:nowrap;color:var(--green);font-size:.9rem}
+.nsum{display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--line);padding-top:12px;color:var(--mute)}
+.nsum .row{flex-wrap:nowrap}.nsum b{color:var(--ink)}.nsum .nbox{width:112px;height:38px}
+.nsum .tot{color:var(--ink);font-size:1.1rem;font-weight:600}.nsum .tot b{font-size:1.35rem;color:var(--green)}
+.nform .acts .btn{min-height:46px;padding:0 20px;font-size:.95rem}.nform .acts .btn.p{flex:1 1 auto}
+.nhead{display:flex;align-items:flex-start;gap:10px}.nhead .grow{display:flex;flex-direction:column;gap:2px;min-width:0}
+.nhead b{font-size:1.15rem;overflow-wrap:anywhere}.nhead .tag{flex:none}
+.nlines{display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:10px 0}
+.nlines .row{flex-wrap:nowrap;align-items:flex-start}.nlines .row b{white-space:nowrap}
+.nlines .tot{font-size:1.15rem;font-weight:600}.nlines .tot b{color:var(--green);font-size:1.3rem}
 .ndone .bad{color:var(--bad)}
 .npaid{display:flex;align-items:center;gap:8px;margin:0;font-weight:700;font-size:1.15rem;color:var(--green)}
-.ndone a.btn{text-decoration:none;display:inline-flex;align-items:center}
-@media (max-width:860px){.nform,.ndone{max-width:none}.nitem{grid-template-columns:minmax(0,1fr) 44px 74px 36px}}
+.ndone a.btn{text-decoration:none}
+.ncard{min-height:54px;font-size:1.1rem;gap:10px;border-radius:14px}
+.nsend{display:grid;grid-template-columns:repeat(auto-fit,minmax(0,1fr));gap:6px}
+.nsend .btn{min-height:44px;padding:0 8px;border-radius:12px;white-space:normal;text-align:center;line-height:1.15}
+.nsend .btn.d{border-color:var(--bad);color:var(--bad)}
+@media (max-width:860px){.nform,.ndone{max-width:none}
+  .nitem{grid-template-columns:132px minmax(0,1fr)}.nitem.multi{grid-template-columns:132px minmax(0,1fr) 44px}.nitem .nname{grid-column:1/-1}
+  .nitem>.btn{width:44px;height:44px}.nform .acts .btn.p{flex:1 1 100%}.nform .acts .btn.q{flex:1 1 100%;border-color:transparent;min-height:40px}}
 /* the top bar on narrow phones: the search box keeps a usable width; a long status pill drops to its own line */
 @media (max-width:860px){.top{flex-wrap:wrap}.top .find{flex:1 1 150px;min-width:150px}}
