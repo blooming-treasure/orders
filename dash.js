@@ -587,7 +587,7 @@ function catFind(text) {
   }
   return out.sort((x, y) => y[0] - x[0] || x[1].t.localeCompare(y[1].t)).slice(0, 7).map(x => x[1]);
 }
-const blankOrder = () => ({ kind: "pickup", first_name: "", last_name: "", phone: "", email: "", text_ok: false, date: shopToday(), time: "", items: [{ name: "", price: "", qty: 1 }], card: "", notes: "", discount: "" });
+const blankOrder = () => ({ kind: "pickup", first_name: "", last_name: "", phone: "", email: "", zip: "", text_ok: false, date: shopToday(), time: "", items: [{ name: "", price: "", qty: 1 }], card: "", notes: "", discount: "" });
 const N = { f: null, cur: null, list: [], t: 0, since: 0 };
 const shopToday = () => new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10);       // the shop's day, near enough for a default
 const num = v => { const n = parseFloat(String(v).replace(/[^0-9.]/g, "")); return isFinite(n) ? n : 0; };
@@ -609,9 +609,9 @@ async function nList() { try { N.list = await call("dash_order_new_list", {}); i
 async function nSave() {
   const f = N.f, phone = usPhone(f.phone), t = nTotals(f);
   const bad = !f.first_name.trim() ? "Add the customer's first name." : f.phone.trim() && !phone ? "The mobile number needs 10 digits." : f.email.trim() && !/^\S+@\S+\.\S+$/.test(f.email.trim()) ? "That email does not look right." :
-    f.kind === "pickup" && !f.date ? "Pick the pickup day." : f.items.some(i => !i.name.trim() || num(i.price) <= 0) ? "Each item needs a name and a price." : t.total <= 0 ? "The total is $0." : "";
+    (f.zip || "").trim() && !/^\d{5}$/.test(f.zip.trim()) ? "The billing ZIP needs 5 digits." : f.kind === "pickup" && !f.date ? "Pick the pickup day." : f.items.some(i => !i.name.trim() || num(i.price) <= 0) ? "Each item needs a name and a price." : t.total <= 0 ? "The total is $0." : "";
   if (bad) return toast(bad, true);
-  const form = { kind: f.kind, first_name: f.first_name.trim(), last_name: f.last_name.trim(), phone, email: f.email.trim(), text_ok: !!(phone && f.text_ok),
+  const form = { kind: f.kind, first_name: f.first_name.trim(), last_name: f.last_name.trim(), phone, email: f.email.trim(), zip: (f.zip || "").trim(), text_ok: !!(phone && f.text_ok),
     date: f.kind === "pickup" ? f.date : "", time: f.kind === "pickup" ? f.time : "", card: f.card.trim(), notes: f.notes.trim(), discount: num(f.discount) ? num(f.discount).toFixed(2) : "",
     items: f.items.map(i => ({ name: i.name.trim(), price: num(i.price).toFixed(2), qty: Math.max(1, parseInt(i.qty) || 1) })) };
   try { N.cur = await call("dash_order_new", { p_form: form }); N.since = Date.now(); N.f = blankOrder(); nWatch(); views.neworder.paint(); scrollTo(0, 0); nList(); } catch (e) { toast(e.message, true); }
@@ -712,7 +712,8 @@ form() {
   textRow.append(el("input", { type: "checkbox", checked: f.text_ok, onchange: e => { f.text_ok = e.target.checked; } }), "They said yes to texts about this order (ask first)");
   this.main.replaceChildren(el("div", { class: "nwrap" }, el("div", { class: "card nform" }, kind,
     el("div", { class: "nsec" }, lab("Customer"), el("div", { class: "ngrid" }, inp("first_name", "First name", { maxlength: 40, autocomplete: "off" }), inp("last_name", "Last name", { maxlength: 40, autocomplete: "off" }),
-      inp("phone", "Mobile", { inputmode: "tel", maxlength: 20, autocomplete: "off" }), inp("email", "Email (optional)", { inputmode: "email", maxlength: 120, autocomplete: "off", autocapitalize: "none" })), textRow),
+      inp("phone", "Mobile", { inputmode: "tel", maxlength: 20, autocomplete: "off" }), inp("email", "Email (optional)", { inputmode: "email", maxlength: 120, autocomplete: "off", autocapitalize: "none" }),
+      inp("zip", "Card's billing ZIP (optional)", { inputmode: "numeric", maxlength: 5, autocomplete: "off" }), el("small", { class: "sub nhint" }, "Paying by card on the phone? Ask for the ZIP the card is billed to.")), textRow),
     when,
     el("div", { class: "nsec" }, lab("What they are buying"), rows,
       el("div", { class: "row" }, B("+ Add an item", () => { f.items.push({ name: "", price: "", qty: 1 }); drawItems(); rows.lastChild.querySelector("input").focus(); }, "s q"))),
@@ -739,7 +740,7 @@ done() {
       // skip_shop_pay: without it a browser that is signed in to Shop Pay opens the page with ITS OWN saved card
       // (on the shop PC: the owner's) one click from "Pay now". The texted / emailed link stays plain for customers.
       el("a", { class: "btn p ncard", href: s.pay_url + (s.pay_url.includes("?") ? "&" : "?") + "skip_shop_pay=true", target: "_blank", rel: "noopener" }, "Card"),
-      el("small", { class: "sub" }, "Opens Shopify's secure page, already filled in: type the card number, expiry, security code and the name on the card, then Pay now. This screen turns to Paid by itself." + (asks.text && /^not sent/.test(asks.text) ? " The text could not be sent (" + asks.text.slice(10) + ")." : "")),
+      el("small", { class: "sub" }, "Opens Shopify's secure page, already filled in: type the card number, expiry, security code and the name on the card, then Pay now. This screen turns to Paid by itself." + (f.zip && !s.error ? " Billing ZIP " + f.zip + " is already on it." : "") + (asks.text && /^not sent/.test(asks.text) ? " The text could not be sent (" + asks.text.slice(10) + ")." : "")),
       el("div", { class: "nsend" },
         f.phone && f.text_ok && B(asks.text === "sent" ? "Texted ✓" : asks.text === "wanted" ? "Texting…" : "Text pay link", () => nDo("text"), "", { disabled: asks.text === "wanted" }),
         f.email && B(asks.email === "sent" ? "Emailed ✓" : asks.email === "wanted" ? "Emailing…" : "Email pay link", () => nDo("email"), "", { disabled: asks.email === "wanted" }),
