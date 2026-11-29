@@ -663,7 +663,7 @@ form() {
   let feeT = 0;
   const feeSay = text => { const a = f.feeInfo; feeNote.textContent = text != null ? text : !a ? "" : !a.fee ? a.note || "Type the delivery fee."
     : a.miles + " miles from the shop" + (a.approx ? " (measured to the middle of that ZIP: the street was not found)" : "") + ": delivery " + money(a.fee)
-      + (f.feeTyped && num(f.fee) !== num(a.fee) ? ". You typed your own fee." : "."); };
+      + (f.feeTyped && num(f.fee) !== num(a.fee) ? ". You typed your own fee." : ".") + (f.addrHint || ""); };
   const feeAsk = () => {
     clearTimeout(feeT);
     if (f.kind !== "delivery") return;
@@ -718,9 +718,13 @@ form() {
     try {
       const a = await rpc("dash_addr_pick", { p_place: p.id, p_session: addrSess() }); f.addrSess = "";
       if (my !== addrSeq) return;
-      if (!a || !a.street) return feeSay("");
-      Object.assign(f, { to_addr: a.street, addrPicked: a.street, to_city: a.city || f.to_city, to_state: a.state || f.to_state, to_zip: a.zip || f.to_zip });
-      if (a.name && !f.instr.includes(a.name)) f.instr = a.name + (f.instr.trim() ? ". " + f.instr.trim() : "");      // a hospital or funeral home: its name helps the driver
+      if (!a || a.off || a.error || !(a.street || a.name || a.city)) return feeSay("");
+      // Some places (a campus, a park) have no street number at Google: the place's name then stands on the street
+      // line, the rest still fills in, and a note asks for the building or street.
+      const line = a.street || a.name || p.main;
+      Object.assign(f, { to_addr: line, addrPicked: line, to_city: a.city || f.to_city, to_state: a.state || f.to_state, to_zip: a.zip || f.to_zip,
+        addrHint: a.street ? "" : " Google has no street number for this place: add the building or street if you know it." + (a.zip ? "" : " The ZIP is missing too.") });
+      if (a.street && a.name && !f.instr.includes(a.name)) f.instr = a.name + (f.instr.trim() ? ". " + f.instr.trim() : "");      // a hospital or funeral home: its name helps the driver
       if (a.miles != null) { f.feeInfo = { miles: a.miles, fee: a.fee, note: a.note || "", approx: false }; f.feeKey = addrKey(); if (a.fee && !f.feeTyped) { f.fee = String(+a.fee); feeInput.value = f.fee; } }
       drawWhen(); totals();
     } catch (e) { feeSay(""); }
@@ -728,6 +732,7 @@ form() {
   const addrSearch = () => {
     clearTimeout(addrT);
     const q = f.to_addr.trim();
+    if (q !== f.addrPicked && f.addrHint) { f.addrHint = ""; feeSay(); }
     if (N.addrOff || q.length < 4 || q === f.addrPicked) { addrList.hidden = true; return; }
     addrT = setTimeout(async () => {
       const my = ++addrSeq;
