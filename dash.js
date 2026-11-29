@@ -147,7 +147,7 @@ function shell() {
   const searchAll = q => { O.q = q; O.range = "all"; mounted = ""; if (route.view === "orders" && !route.order && !route.customer) show(); else go("orders"); };
   viewBox = el("div", { class: "view" }); drawerBox = el("div");
   app.replaceChildren(
-    el("nav", { class: "side", "aria-label": "Sections" }, el("div", { class: "brand", style: "order:-1" }, "Blooming Treasure", el("small", {}, "Orders")), pick(true),
+    el("nav", { class: "side", "aria-label": "Sections" }, el("div", { class: "brand", style: "order:-1" }, "Blooming Treasure", el("small", {}, "Bloom Desk")), pick(true),
       el("div", { class: "more" }, pick(false),
         ON_SHOP_PC && el("button", { class: "nav", type: "button", "data-s": "card", style: "order:30", title: "Opens the card writer (pen plotter) on the shop PC.", onclick: () => openStudio("card") }, icon("card", 20), el("span", {}, "Card Studio")),
         ON_SHOP_PC && el("button", { class: "nav", type: "button", "data-s": "ribbon", style: "order:31", title: "Opens the banner ribbon printer app on the shop PC.", onclick: () => openStudio("ribbon") }, icon("ribbon", 20), el("span", {}, "Ribbon Studio")),
