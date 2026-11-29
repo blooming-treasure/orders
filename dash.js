@@ -587,11 +587,15 @@ function catFind(text) {
   }
   return out.sort((x, y) => y[0] - x[0] || x[1].t.localeCompare(y[1].t)).slice(0, 7).map(x => x[1]);
 }
-const blankOrder = () => ({ kind: "pickup", first_name: "", last_name: "", phone: "", email: "", zip: "", text_ok: false, date: shopToday(), time: "", items: [{ name: "", price: "", qty: 1 }], card: "", notes: "", discount: "" });
+const blankOrder = () => ({ kind: "pickup", first_name: "", last_name: "", phone: "", email: "", zip: "", text_ok: false, date: shopToday(), time: "", items: [{ name: "", price: "", qty: 1 }], card: "", notes: "", discount: "",
+  to_name: "", to_phone: "", to_addr: "", to_apt: "", to_city: "", to_state: "MD", to_zip: "", fee: "", instr: "" });
+const N_KIND = { pickup: "Pickup", delivery: "Delivery", carryout: "Carry-out" };
+const N_TIMES = { pickup: ["", "9:00 AM", "10:00 AM", "11:00 AM", "12:00 PM", "1:00 PM", "2:00 PM", "3:00 PM", "4:00 PM", "5:00 PM", "6:00 PM"], delivery: ["", "Morning", "Afternoon", "Before 12 PM", "Before 3 PM", "After 3 PM"] };
 const N = { f: null, cur: null, list: [], t: 0, since: 0 };
 const shopToday = () => new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10);       // the shop's day, near enough for a default
 const num = v => { const n = parseFloat(String(v).replace(/[^0-9.]/g, "")); return isFinite(n) ? n : 0; };
-const nTotals = f => { const items = f.items.reduce((a, i) => a + num(i.price) * Math.max(1, parseInt(i.qty) || 1), 0), off = Math.min(items, num(f.discount)), tax = Math.round((items - off) * 6) / 100; return { items, off, tax, total: items - off + tax }; };
+const nTotals = f => { const items = f.items.reduce((a, i) => a + num(i.price) * Math.max(1, parseInt(i.qty) || 1), 0), off = Math.min(items, num(f.discount)), tax = Math.round((items - off) * 6) / 100,
+  fee = f.kind === "delivery" ? num(f.fee) : 0; return { items, off, tax, fee, total: items - off + tax + fee }; };      // the delivery fee is not taxed, as on the website
 const usPhone = v => { const d = String(v || "").replace(/\D/g, ""); return d.length === 10 ? "+1" + d : d.length === 11 && d[0] === "1" ? "+" + d : ""; };
 const N_STATE = { wanted: "Sending to Shopify…", working: "Sending to Shopify…", drafted: "Waiting for payment", paid: "Paid", cancelled: "Cancelled", failed: "Did not go through" };
 async function nDo(action, arg) {
@@ -607,12 +611,17 @@ function nWatch() {         // while an order is on its way to Shopify or waitin
 }
 async function nList() { try { N.list = await call("dash_order_new_list", {}); if (route.view === "neworder") views.neworder.paintList(); } catch (e) { /* the list is a convenience */ } }
 async function nSave() {
-  const f = N.f, phone = usPhone(f.phone), t = nTotals(f);
+  const f = N.f, phone = usPhone(f.phone), t = nTotals(f), del = f.kind === "delivery", toPhone = usPhone(f.to_phone);
+  const where = !del ? "" : !f.to_name.trim() ? "Add who the flowers are for." : f.to_phone.trim() && !toPhone ? "The recipient's phone needs 10 digits." :
+    f.to_addr.trim().length < 4 ? "Add the street address." : !f.to_city.trim() ? "Add the city." : !/^[A-Za-z]{2}$/.test(f.to_state.trim()) ? "The state needs two letters, like MD." :
+    !/^\d{5}$/.test(f.to_zip.trim()) ? "The delivery ZIP needs 5 digits." : !f.date ? "Pick the delivery day." : !/^\d{1,3}(\.\d{1,2})?$/.test(String(f.fee).trim()) ? "Add the delivery fee (0 if there is none)." : "";
   const bad = !f.first_name.trim() ? "Add the customer's first name." : f.phone.trim() && !phone ? "The mobile number needs 10 digits." : f.email.trim() && !/^\S+@\S+\.\S+$/.test(f.email.trim()) ? "That email does not look right." :
-    (f.zip || "").trim() && !/^\d{5}$/.test(f.zip.trim()) ? "The billing ZIP needs 5 digits." : f.kind === "pickup" && !f.date ? "Pick the pickup day." : f.items.some(i => !i.name.trim() || num(i.price) <= 0) ? "Each item needs a name and a price." : t.total <= 0 ? "The total is $0." : "";
+    (f.zip || "").trim() && !/^\d{5}$/.test(f.zip.trim()) ? "The billing ZIP needs 5 digits." : where ? where : f.kind === "pickup" && !f.date ? "Pick the pickup day." : f.items.some(i => !i.name.trim() || num(i.price) <= 0) ? "Each item needs a name and a price." : t.total <= 0 ? "The total is $0." : "";
   if (bad) return toast(bad, true);
   const form = { kind: f.kind, first_name: f.first_name.trim(), last_name: f.last_name.trim(), phone, email: f.email.trim(), zip: (f.zip || "").trim(), text_ok: !!(phone && f.text_ok),
-    date: f.kind === "pickup" ? f.date : "", time: f.kind === "pickup" ? f.time : "", card: f.card.trim(), notes: f.notes.trim(), discount: num(f.discount) ? num(f.discount).toFixed(2) : "",
+    date: f.kind !== "carryout" ? f.date : "", time: f.kind !== "carryout" ? f.time : "", card: f.card.trim(), notes: f.notes.trim(), discount: num(f.discount) ? num(f.discount).toFixed(2) : "",
+    ...(del ? { to_name: f.to_name.trim(), to_phone: toPhone, to_addr: f.to_addr.trim(), to_apt: f.to_apt.trim(), to_city: f.to_city.trim(), to_state: f.to_state.trim().toUpperCase(),
+      to_zip: f.to_zip.trim(), fee: num(f.fee).toFixed(2), instr: f.instr.trim() } : {}),
     items: f.items.map(i => ({ name: i.name.trim(), price: num(i.price).toFixed(2), qty: Math.max(1, parseInt(i.qty) || 1) })) };
   try { N.cur = await call("dash_order_new", { p_form: form }); N.since = Date.now(); N.f = blankOrder(); nWatch(); views.neworder.paint(); scrollTo(0, 0); nList(); } catch (e) { toast(e.message, true); }
 }
@@ -623,14 +632,14 @@ function nPaidHow() {
 views.neworder = { title: "New order", mount(box) {
   if (!N.f) N.f = blankOrder();
   this.main = el("div"); this.listBox = el("div");
-  box.append(el("h1", {}, "New order"), el("p", { class: "sub" }, "Pickup and carry-out. The card is typed on Shopify's secure page."), this.main, this.listBox);
+  box.append(el("h1", {}, "New order"), el("p", { class: "sub" }, "Delivery, pickup and carry-out. The card is typed on Shopify's secure page."), this.main, this.listBox);
   this.paint(); nList(); catLoad(); if (N.cur) nWatch();
 }, update() { /* typing must not be disturbed: this screen repaints itself only when its own order changes */ },
 paintList() {
   const rows = N.list.filter(a => !N.cur || a.id !== N.cur.id).slice(0, 8);
   this.listBox.replaceChildren(rows.length ? el("div", { class: "card", style: "margin-top:14px" }, el("h2", {}, "Typed in lately"), el("div", { class: "olist" }, rows.map(a =>
     prow("nrow", () => { N.cur = a; nWatch(); this.paint(); scrollTo(0, 0); }, [a.form.first_name, a.form.last_name].filter(Boolean).join(" "), a.shop.total ? money(a.shop.total) : "",
-      (a.form.kind === "carryout" ? "Carry-out" : "Pickup " + (a.form.date ? fmtDate(a.form.date) : "")) + " · " + a.form.items.map(i => i.name).join(", "), "", N_STATE[a.state] + (a.shop.order ? " · " + a.shop.order : ""))))) : "");
+      (a.form.kind === "carryout" ? "Carry-out" : N_KIND[a.form.kind] + " " + (a.form.date ? fmtDate(a.form.date) : "")) + " · " + a.form.items.map(i => i.name).join(", "), "", N_STATE[a.state] + (a.shop.order ? " · " + a.shop.order : ""))))) : "");
 },
 paint() { if (N.cur) this.done(); else this.form(); this.paintList(); },
 form() {
@@ -638,11 +647,13 @@ form() {
   const lab = t => el("b", { class: "nlab" }, t);
   const inp = (key, ph, more = {}) => el("input", { class: "in", value: f[key], placeholder: ph, "aria-label": ph, oninput: e => { f[key] = e.target.value; side(); }, ...more });
   const vItems = el("b", {}), vTax = el("b", {}), vTotal = el("b", {});
+  const feeRow = el("label", { class: "row" }, el("span", { class: "grow" }, "Delivery fee"), el("span", { class: "nbox" }, el("span", {}, "$"),
+    el("input", { value: f.fee, inputmode: "decimal", maxlength: 6, placeholder: "0", "aria-label": "Delivery fee in dollars", oninput: e => { f.fee = e.target.value; totals(); } })));
   const sum = el("div", { class: "nsum" },
     el("div", { class: "row" }, el("span", { class: "grow" }, "Items"), vItems),
     el("label", { class: "row" }, el("span", { class: "grow" }, "Discount"), el("span", { class: "nbox" }, el("span", {}, "−$"),
       el("input", { value: f.discount, inputmode: "decimal", maxlength: 8, placeholder: "0", "aria-label": "Discount in dollars", oninput: e => { f.discount = e.target.value; totals(); } }))),
-    el("div", { class: "row" }, el("span", { class: "grow" }, "Tax (about 6%)"), vTax),
+    feeRow, el("div", { class: "row" }, el("span", { class: "grow" }, "Tax (about 6%)"), vTax),
     el("div", { class: "row tot" }, el("span", { class: "grow" }, "Total"), vTotal));
   // The picture of the arrangement being sold. Wide screens: a panel beside the form (the item last touched, small
   // pictures of the others under it). Phones: the panel is hidden and each item carries a small picture, tap = larger.
@@ -704,11 +715,23 @@ form() {
       f.items.length > 1 ? el("button", { class: "btn s q", type: "button", "aria-label": "Remove this item", onclick: () => { f.items.splice(i, 1); drawItems(); totals(); } }, icon("close", 14)) : null, sizes);
   };
   const drawItems = () => rows.replaceChildren(...f.items.map(itemRow));
-  const drawWhen = () => { when.hidden = f.kind !== "pickup"; when.replaceChildren(lab("Pickup"), el("div", { class: "ngrid" },
-    el("input", { class: "in", type: "date", value: f.date, min: shopToday(), "aria-label": "Pickup day", oninput: e => { f.date = e.target.value; } }),
-    el("select", { class: "in", "aria-label": "Pickup time", onchange: e => { f.time = e.target.value; } }, ["", "9:00 AM", "10:00 AM", "11:00 AM", "12:00 PM", "1:00 PM", "2:00 PM", "3:00 PM", "4:00 PM", "5:00 PM", "6:00 PM"].map(t => el("option", { value: t, selected: t === f.time }, t || "Any time"))))); };
-  const kind = el("div", { class: "nkind", role: "tablist" }, [["pickup", "Pickup later"], ["carryout", "Carry-out now"]].map(([v, t]) =>
-    el("button", { type: "button", role: "tab", "aria-selected": String(f.kind === v), onclick: e => { f.kind = v; for (const b of kind.children) b.setAttribute("aria-selected", String(b === e.currentTarget)); drawWhen(); } }, t)));
+  const drawWhen = () => {
+    const d = f.kind === "delivery", what = d ? "Delivery" : "Pickup";
+    when.hidden = f.kind === "carryout"; feeRow.hidden = !d;
+    if (when.hidden) return when.replaceChildren();
+    const day = el("div", { class: "ngrid" },
+      el("input", { class: "in", type: "date", value: f.date, min: shopToday(), "aria-label": what + " day", oninput: e => { f.date = e.target.value; } }),
+      el("select", { class: "in", "aria-label": what + " time", onchange: e => { f.time = e.target.value; } }, N_TIMES[f.kind].map(t => el("option", { value: t, selected: t === f.time }, t || "Any time"))));
+    when.replaceChildren(...(d ? [lab("Deliver to"), el("div", { class: "ngrid" },
+      inp("to_name", "Recipient name", { maxlength: 60, autocomplete: "off" }), inp("to_phone", "Their phone", { inputmode: "tel", maxlength: 20, autocomplete: "off" }),
+      inp("to_addr", "Street address", { class: "in wide", maxlength: 100, autocomplete: "off" }),
+      inp("to_apt", "Apt / room", { maxlength: 40, autocomplete: "off" }), inp("to_city", "City", { maxlength: 40, autocomplete: "off" }),
+      inp("to_state", "State", { maxlength: 2, autocomplete: "off", autocapitalize: "characters" }), inp("to_zip", "ZIP", { inputmode: "numeric", maxlength: 5, autocomplete: "off" })),
+      el("textarea", { class: "in", placeholder: "Delivery instructions (optional)", "aria-label": "Delivery instructions", maxlength: 400, style: "min-height:44px", oninput: e => { f.instr = e.target.value; } }, f.instr),
+      lab("Delivery day"), day] : [lab("Pickup"), day]));
+  };
+  const kind = el("div", { class: "nkind", role: "tablist" }, ["pickup", "delivery", "carryout"].map(v =>
+    el("button", { type: "button", role: "tab", "aria-selected": String(f.kind === v), onclick: e => { if (f.kind !== v) f.time = ""; f.kind = v; for (const b of kind.children) b.setAttribute("aria-selected", String(b === e.currentTarget)); drawWhen(); totals(); } }, N_KIND[v])));
   textRow.append(el("input", { type: "checkbox", checked: f.text_ok, onchange: e => { f.text_ok = e.target.checked; } }), "They said yes to texts about this order (ask first)");
   this.main.replaceChildren(el("div", { class: "nwrap" }, el("div", { class: "card nform" }, kind,
     el("div", { class: "nsec" }, lab("Customer"), el("div", { class: "ngrid" }, inp("first_name", "First name", { maxlength: 40, autocomplete: "off" }), inp("last_name", "Last name", { maxlength: 40, autocomplete: "off" }),
@@ -724,15 +747,16 @@ form() {
   drawItems(); drawWhen(); side();
 },
 done() {
-  const a = N.cur, f = a.form, s = a.shop || {}, asks = a.asks || {}, who = [f.first_name, f.last_name].filter(Boolean).join(" "), est = nTotals({ items: f.items, discount: f.discount });
+  const a = N.cur, f = a.form, s = a.shop || {}, asks = a.asks || {}, who = [f.first_name, f.last_name].filter(Boolean).join(" "), est = nTotals(f), del = f.kind === "delivery";
   const waiting = ["wanted", "working"].includes(a.state), slow = waiting && Date.now() - new Date(a.at) > 25000;
   const line = (k, v, cls) => el("div", { class: "row " + (cls || "") }, el("span", { class: "grow" }, k), el("b", {}, v));
   const again = B("New order", () => { clearInterval(N.t); N.cur = null; this.paint(); nList(); }, a.state === "drafted" || waiting ? "q" : "p");
   this.main.replaceChildren(el("div", { class: "card ndone" },
-    el("div", { class: "nhead" }, el("div", { class: "grow" }, el("b", {}, who), el("small", { class: "sub" }, f.kind === "carryout" ? "Carry-out" : "Pickup" + (f.date ? " " + fmtDate(f.date) : "") + (f.time ? ", " + f.time : ""))),
+    el("div", { class: "nhead" }, el("div", { class: "grow" }, el("b", {}, who), el("small", { class: "sub" }, f.kind === "carryout" ? "Carry-out" : N_KIND[f.kind] + (f.date ? " " + fmtDate(f.date) : "") + (f.time ? ", " + f.time : "")),
+        del && el("small", { class: "sub" }, "To " + [f.to_name, [f.to_addr, f.to_apt].filter(Boolean).join(" "), f.to_city + " " + f.to_state + " " + f.to_zip].join(", "))),
       el("span", { class: "tag " + (a.state === "paid" ? "" : a.state === "failed" || a.state === "cancelled" ? "b" : "w") }, N_STATE[a.state])),
     el("div", { class: "nlines" }, f.items.map(i => line((i.qty > 1 ? i.qty + " × " : "") + i.name, money(num(i.price) * i.qty))), est.off ? line("Discount", "-" + money(est.off)) : "",
-      line("Tax", s.tax != null ? money(s.tax) : "about " + money(est.tax)), line("Total", s.total != null ? money(s.total) : "about " + money(est.total), "tot")),
+      del ? line("Delivery", money(s.delivery != null ? s.delivery : est.fee)) : "", line("Tax", s.tax != null ? money(s.tax) : "about " + money(est.tax)), line("Total", s.total != null ? money(s.total) : "about " + money(est.total), "tot")),
     waiting && el("p", { class: "sub", style: "margin:0" }, slow ? "This is taking longer than usual. The shop PC makes the Shopify order: is it on?" : "Making the order in Shopify. A few seconds…"),
     a.state === "failed" && el("p", { class: "bad", style: "margin:0" }, s.error || "It could not be made in Shopify."),
     s.error && a.state === "drafted" && el("small", { class: "bad" }, s.error),
@@ -752,6 +776,8 @@ done() {
       el("small", { class: "sub" }, f.kind === "carryout" ? "It is in Shopify as paid and handed over, and shows under Orders within a minute." : "It is in Shopify and shows on the board within a minute."),
       el("div", { class: "acts" }, again, B("Go to Today", () => go("today"), "q"))],
     (a.state === "cancelled" || a.state === "failed") && el("div", { class: "acts" }, again,
+      // Edit: the same order back in the form, to fix what Shopify or the address check refused
+      a.state === "failed" && B("Edit", () => { clearInterval(N.t); N.f = { ...blankOrder(), ...f, phone: (f.phone || "").replace(/^\+1/, ""), to_phone: (f.to_phone || "").replace(/^\+1/, ""), items: f.items.map(i => ({ ...i })) }; N.cur = null; this.paint(); }, "q"),
       a.state === "failed" && B("Try again", async () => { try { N.cur = await call("dash_order_new", { p_form: f }); nWatch(); this.paint(); } catch (e) { toast(e.message, true); } }, "q")),
     waiting && el("div", { class: "acts" }, B("Cancel this order", async () => await ask("Cancel this order?", "Cancel the order") && nDo("cancel"), "s d"), again)));
 } };
