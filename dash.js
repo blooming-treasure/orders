@@ -701,20 +701,20 @@ form() {
       pics.length > 1 ? el("div", { class: "nthumbs" }, pics.map(x => el("button", { type: "button", class: x === it ? "on" : "", "aria-label": x.p.t, onclick: () => { active = f.items.indexOf(x); show(); } }, el("img", { src: x.p.i, alt: "" })))) : ""] : []));
   };
   const totals = () => { const t = nTotals(f); vItems.textContent = money(t.items); vTax.textContent = money(t.tax); vTotal.textContent = money(t.total); show(); };
-  // Address search (Google, through the shop PC: loop/app_orders.py addr_answer). Typing the street lists full
-  // addresses; picking one fills street, city, state and ZIP and, because Google says where it is, the delivery fee.
-  // With no Google key on the shop PC the first answer says "off" and the form stays as plain boxes.
+  // Address search (Google, asked by the database itself: loop/sql/031 dash_addr_suggest / dash_addr_pick, so one
+  // round trip and the key never reaches a page). Typing the street lists full addresses; picking one fills street,
+  // city, state and ZIP and, because Google says where it is, the delivery fee. With no Google key in the database
+  // the first answer says "off" and the form stays as plain boxes.
   const addrList = el("div", { class: "sugg", role: "listbox", "aria-label": "Addresses" });
   addrList.hidden = true;
   let street = null, addrT = 0, addrSeq = 0;
   const addrKey = () => JSON.stringify({ street: f.to_addr.trim(), city: f.to_city.trim(), state: f.to_state.trim().toUpperCase(), zip: f.to_zip.trim() });
   const addrSess = () => f.addrSess || (f.addrSess = (crypto.randomUUID ? crypto.randomUUID() : Date.now() + "-" + Math.random().toString(16).slice(2)).slice(0, 36));
-  const addrWait = async (id, my) => { for (let k = 0; k < 28; k++) { await new Promise(r => setTimeout(r, 220)); if (my !== addrSeq) return null; const a = await rpc("dash_addr_get", { p_id: id }); if (a) return a; } return null; };
   const addrPick = async p => {
     const my = ++addrSeq; addrList.hidden = true; f.to_addr = p.main; f.addrPicked = p.main; if (street) street.value = p.main; feeSay("Filling in the address…");
     try {
-      const id = await rpc("dash_addr_ask", { p_kind: "pick", p_q: p.id, p_session: addrSess() }); f.addrSess = "";
-      const a = await addrWait(id, my);
+      const a = await rpc("dash_addr_pick", { p_place: p.id, p_session: addrSess() }); f.addrSess = "";
+      if (my !== addrSeq) return;
       if (!a || !a.street) return feeSay("");
       Object.assign(f, { to_addr: a.street, addrPicked: a.street, to_city: a.city || f.to_city, to_state: a.state || f.to_state, to_zip: a.zip || f.to_zip });
       if (a.name && !f.instr.includes(a.name)) f.instr = a.name + (f.instr.trim() ? ". " + f.instr.trim() : "");      // a hospital or funeral home: its name helps the driver
@@ -729,7 +729,7 @@ form() {
     addrT = setTimeout(async () => {
       const my = ++addrSeq;
       try {
-        const a = await addrWait(await rpc("dash_addr_ask", { p_kind: "suggest", p_q: q, p_session: addrSess() }), my);
+        const a = await rpc("dash_addr_suggest", { p_q: q, p_session: addrSess() });
         if (!a || my !== addrSeq) return;
         if (a.off) { N.addrOff = true; return; }
         if (!(a.list || []).length || document.activeElement !== street) { addrList.hidden = true; return; }
@@ -737,7 +737,7 @@ form() {
           el("span", { class: "grow" }, el("span", { class: "amain" }, p.main), el("small", { class: "sub" }, p.rest)))), el("small", { class: "sub gattr" }, "powered by Google"));
         addrList.hidden = false;
       } catch (e) { /* the address can always be typed by hand */ }
-    }, 280);
+    }, 200);
   };
   const side = () => { textRow.hidden = !usPhone(f.phone); totals(); feeAsk(); };
   const itemRow = (it, i) => {
