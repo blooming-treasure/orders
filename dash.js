@@ -713,7 +713,7 @@ form() {
   this.main.replaceChildren(el("div", { class: "nwrap" }, el("div", { class: "card nform" }, kind,
     el("div", { class: "nsec" }, lab("Customer"), el("div", { class: "ngrid" }, inp("first_name", "First name", { maxlength: 40, autocomplete: "off" }), inp("last_name", "Last name", { maxlength: 40, autocomplete: "off" }),
       inp("phone", "Mobile", { inputmode: "tel", maxlength: 20, autocomplete: "off" }), inp("email", "Email (optional)", { inputmode: "email", maxlength: 120, autocomplete: "off", autocapitalize: "none" }),
-      inp("zip", "Card's billing ZIP (optional)", { inputmode: "numeric", maxlength: 5, autocomplete: "off" }), el("small", { class: "sub nhint" }, "Paying by card on the phone? Ask for the ZIP the card is billed to.")), textRow),
+      inp("zip", "Billing ZIP", { inputmode: "numeric", maxlength: 5, autocomplete: "off" }), el("small", { class: "sub nhint" }, "Optional. Card over the phone? Ask for the ZIP the card is billed to.")), textRow),
     when,
     el("div", { class: "nsec" }, lab("What they are buying"), rows,
       el("div", { class: "row" }, B("+ Add an item", () => { f.items.push({ name: "", price: "", qty: 1 }); drawItems(); rows.lastChild.querySelector("input").focus(); }, "s q"))),
