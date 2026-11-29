@@ -651,8 +651,35 @@ form() {
   const lab = t => el("b", { class: "nlab" }, t);
   const inp = (key, ph, more = {}) => el("input", { class: "in", value: f[key], placeholder: ph, "aria-label": ph, oninput: e => { f[key] = e.target.value; side(); }, ...more });
   const vItems = el("b", {}), vTax = el("b", {}), vTotal = el("b", {});
-  const feeRow = el("label", { class: "row" }, el("span", { class: "grow" }, "Delivery fee"), el("span", { class: "nbox" }, el("span", {}, "$"),
-    el("input", { value: f.fee, inputmode: "decimal", maxlength: 6, placeholder: "0", "aria-label": "Delivery fee in dollars", oninput: e => { f.fee = e.target.value; totals(); } })));
+  // The delivery fee fills itself in: once the address is complete the shop PC measures how far it is from the shop
+  // (straight line, like the website's delivery zones) and answers with the owner's price for that distance
+  // (loop/app_orders.py FEES). A fee typed by hand is never overwritten.
+  const feeInput = el("input", { value: f.fee, inputmode: "decimal", maxlength: 6, placeholder: "0", "aria-label": "Delivery fee in dollars", oninput: e => { f.fee = e.target.value; f.feeTyped = !!e.target.value.trim(); feeSay(); totals(); } });
+  const feeRow = el("label", { class: "row" }, el("span", { class: "grow" }, "Delivery fee"), el("span", { class: "nbox" }, el("span", {}, "$"), feeInput));
+  const feeNote = el("small", { class: "sub nfee", role: "status" });
+  let feeT = 0;
+  const feeSay = text => { const a = f.feeInfo; feeNote.textContent = text != null ? text : !a ? "" : !a.fee ? a.note || "Type the delivery fee."
+    : a.miles + " miles from the shop" + (a.approx ? " (measured to the middle of that ZIP: the street was not found)" : "") + ": delivery " + money(a.fee)
+      + (f.feeTyped && num(f.fee) !== num(a.fee) ? ". You typed your own fee." : "."); };
+  const feeAsk = () => {
+    clearTimeout(feeT);
+    if (f.kind !== "delivery") return;
+    const a = { street: f.to_addr.trim(), city: f.to_city.trim(), state: f.to_state.trim().toUpperCase(), zip: f.to_zip.trim() }, key = JSON.stringify(a);
+    if (a.street.length < 4 || !a.city || !/^[A-Z]{2}$/.test(a.state) || !/^\d{5}$/.test(a.zip) || key === f.feeKey) return;
+    feeT = setTimeout(async () => {
+      f.feeKey = key; f.feeInfo = null; feeSay("Working out the delivery fee…");
+      try {
+        const id = await rpc("dash_fee_ask", { p_addr: a });
+        let ans = null;
+        for (let k = 0; k < 18 && !ans; k++) { await new Promise(r => setTimeout(r, 700)); if (f.feeKey !== key) return; ans = await rpc("dash_fee_get", { p_id: id }); }
+        if (f.feeKey !== key) return;
+        if (!ans) { f.feeKey = ""; return feeSay("The shop PC did not answer. Type the delivery fee."); }
+        f.feeInfo = ans;
+        if (ans.fee && !f.feeTyped) { f.fee = String(+ans.fee); feeInput.value = f.fee; }
+        feeSay(); totals();
+      } catch (e) { f.feeKey = ""; feeSay("The fee could not be worked out. Type it."); }
+    }, 900);
+  };
   const sum = el("div", { class: "nsum" },
     el("div", { class: "row" }, el("span", { class: "grow" }, "Items"), vItems),
     el("label", { class: "row" }, el("span", { class: "grow" }, "Discount"), el("span", { class: "nbox" }, el("span", {}, "−$"),
@@ -674,7 +701,7 @@ form() {
       pics.length > 1 ? el("div", { class: "nthumbs" }, pics.map(x => el("button", { type: "button", class: x === it ? "on" : "", "aria-label": x.p.t, onclick: () => { active = f.items.indexOf(x); show(); } }, el("img", { src: x.p.i, alt: "" })))) : ""] : []));
   };
   const totals = () => { const t = nTotals(f); vItems.textContent = money(t.items); vTax.textContent = money(t.tax); vTotal.textContent = money(t.total); show(); };
-  const side = () => { textRow.hidden = !usPhone(f.phone); totals(); };
+  const side = () => { textRow.hidden = !usPhone(f.phone); totals(); feeAsk(); };
   const itemRow = (it, i) => {
     const list = el("div", { class: "sugg", role: "listbox", "aria-label": "Arrangements from the store" }), sizes = el("div", { class: "nvars" });
     let found = [], at = -1;
@@ -731,8 +758,10 @@ form() {
       inp("to_addr", "Street address", { class: "in wide", maxlength: 100, autocomplete: "off" }),
       inp("to_apt", "Apt / room", { maxlength: 40, autocomplete: "off" }), inp("to_city", "City", { maxlength: 40, autocomplete: "off" }),
       inp("to_state", "State", { maxlength: 2, autocomplete: "off", autocapitalize: "characters" }), inp("to_zip", "ZIP", { inputmode: "numeric", maxlength: 5, autocomplete: "off" })),
+      feeNote,
       el("textarea", { class: "in", placeholder: "Delivery instructions (optional)", "aria-label": "Delivery instructions", maxlength: 400, style: "min-height:44px", oninput: e => { f.instr = e.target.value; } }, f.instr),
       lab("Delivery day"), day] : [lab("Pickup"), day]));
+    if (d) { feeSay(); feeAsk(); }
   };
   const kind = el("div", { class: "nkind", role: "tablist" }, ["pickup", "delivery", "carryout"].map(v =>
     el("button", { type: "button", role: "tab", "aria-selected": String(f.kind === v), onclick: e => { if (f.kind !== v) f.time = ""; f.kind = v; for (const b of kind.children) b.setAttribute("aria-selected", String(b === e.currentTarget)); drawWhen(); totals(); } }, N_KIND[v])));
