@@ -380,3 +380,44 @@ svg .hit:hover,svg .hit:focus-visible{fill:rgba(13,27,20,.05)}
 .numrow .btn{flex:none}
 .msg small{opacity:.92}
 .mlabel{font-size:.76rem}
+
+/* ---- a studio (Card Studio / Ribbon Studio) shown inside the Orders app, shop PC only ---- */
+#studio{position:fixed;inset:0 0 0 216px;z-index:25;background:var(--cream);display:flex;flex-direction:column}
+#studio .stbar{display:flex;align-items:center;gap:10px;padding:8px 14px;background:var(--white);border-bottom:1px solid var(--line)}
+.studio-on .nav[data-v][aria-current=page]{background:none;color:inherit;font-weight:500}
+#studio .sframes{flex:1;min-height:0;display:flex}
+#studio iframe{flex:1;border:0;width:100%;height:100%;background:#fff}
+@media (max-width:860px){#studio{inset:0 0 calc(60px + env(safe-area-inset-bottom)) 0}}
+
+/* ---- sign in with an access code + the code shown to the owner ---- */
+.codebox{display:flex;flex-direction:column;gap:10px;align-items:stretch}
+.codein{font:600 1.5rem/1.2 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.14em;text-align:center;text-transform:uppercase;padding:12px 8px;border:1.5px solid var(--line);border-radius:12px;background:var(--white);color:var(--ink);width:100%}
+.codein:focus{outline:2px solid var(--leaf);outline-offset:1px;border-color:var(--green)}
+.codego{font:inherit;font-weight:700;padding:12px;border:0;border-radius:12px;background:var(--green);color:#fff;cursor:pointer}
+.codego:disabled{opacity:.6}
+.codemsg{color:var(--bad);min-height:1.2em}
+.bigcode{font:700 2.3rem/1.2 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.12em;text-align:center;color:var(--ink);background:var(--cream);border:1px solid var(--line);border-radius:14px;padding:16px 8px;user-select:all}
+/* ---- New order (pickup + carry-out) ---- */
+#newbtn{white-space:nowrap;flex:none}
+.nform,.ndone{display:flex;flex-direction:column;gap:10px;max-width:720px}
+.nkind{display:grid;grid-template-columns:1fr 1fr;gap:3px;background:var(--cream);border:1px solid var(--line);border-radius:12px;padding:3px}
+.nkind button{border:0;background:none;border-radius:9px;padding:9px 6px;font:inherit;font-weight:600;color:var(--ink);cursor:pointer}
+.nkind button[aria-selected=true]{background:var(--green);color:#fff}
+.ngrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.ngrid[hidden]{display:none}
+.ngrid .in,.nform textarea.in{width:100%;min-width:0}
+.nlab{font-size:.82rem;color:var(--mute);margin-top:2px}
+.nitems{display:flex;flex-direction:column;gap:6px}
+.nitem{display:grid;grid-template-columns:minmax(0,1fr) 52px 84px 36px;gap:6px;align-items:center}
+.nitem .in{width:100%;min-width:0}.nitem .in:nth-child(2),.nitem .in:nth-child(3){text-align:right}
+.ndisc{gap:6px;font-size:.85rem;color:var(--mute);font-weight:600}.ndisc .in{width:84px;text-align:right}
+.nsum{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:baseline;border-top:1px solid var(--line);padding-top:10px;color:var(--mute);font-size:.9rem}
+.nsum b{color:var(--ink)}.nsum .tot{margin-left:auto;font-size:1.05rem;color:var(--ink)}.nsum .tot b{font-size:1.25rem;color:var(--green)}
+.nlines{display:flex;flex-direction:column;gap:4px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:8px 0}
+.nlines .tot{font-size:1.15rem}.nlines .tot b{color:var(--green)}
+.ndone .bad{color:var(--bad)}
+.npaid{display:flex;align-items:center;gap:8px;margin:0;font-weight:700;font-size:1.15rem;color:var(--green)}
+.ndone a.btn{text-decoration:none;display:inline-flex;align-items:center}
+@media (max-width:860px){.nform,.ndone{max-width:none}.nitem{grid-template-columns:minmax(0,1fr) 44px 74px 36px}}
+/* the top bar on narrow phones: the search box keeps a usable width; a long status pill drops to its own line */
+@media (max-width:860px){.top{flex-wrap:wrap}.top .find{flex:1 1 150px;min-width:150px}}

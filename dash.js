@@ -13,7 +13,8 @@ const SRC = { shopify: "website", hana: "Hana", hana_mark: "marked in Hana, not 
 const MSG = { confirm_phone: "We have your order", bloom_reveal: "Arrangement photo", on_its_way: "On its way", delivered: "Delivered", delivery_problem: "Delivery problem",
   pickup_ready: "Ready to collect", review_ask: "Review invitation", thank_you_15: "Thank-you 15% code" };
 const MSG_STATE = { shadow: "Recorded only", queued: "Waiting to send", sent: "Sent", skipped: "Skipped", failed: "Failed", held: "On hold" };
-const ACT = { "device.first": "Signed in on a first device", "device.asked": "New device asked for access", "order.view": "Opened an order", "customer.view": "Opened a customer",
+const ACT = { "order.new": "Typed in a new order", "order.new.paid": "Marked a typed-in order paid", "order.new.cancel": "Cancelled a typed-in order", "order.new.text": "Texted a pay link",
+  "order.new.email": "Emailed a pay link", "team.code": "Made an access code", "device.code": "Signed in with an access code", "device.first": "Signed in on a first device", "device.asked": "New device asked for access", "order.view": "Opened an order", "customer.view": "Opened a customer",
   "orders.search": "Searched orders", "orders.export": "Exported orders", "customers.search": "Searched customers", "order.start": "Started making", "order.ready": "Marked ready", "order.out": "Marked out for delivery",
   "order.delivered": "Marked delivered", "order.problem": "Marked could not deliver", "order.delayed": "Marked running late", "order.resolve": "Cleared a problem", "order.undo": "Undid a step", "chat.view": "Read a customer's texts", "chat.send": "Sent a text", "order.burq_book": "Picked a Burq courier",
   "order.assign": "Assigned a driver", "order.unassign": "Removed the driver", "order.note": "Added a note", "order.sms_yes": "Recorded yes to texts", "order.sms_no": "Recorded no to texts",
@@ -22,7 +23,7 @@ const ACT = { "device.first": "Signed in on a first device", "device.asked": "Ne
   "team.add": "Added a person", "team.active": "Switched a person on or off", "team.relink": "Made a new link", "team.rename": "Renamed a person", "team.role": "Changed a role",
   "team.device": "Approved, blocked or removed a device", "burq.quoted": "Burq price received", "burq.booked": "Burq booking made", "burq.failed": "Burq request failed",
   "pc.add": "Added a person (shop PC)", "pc.bless": "Approved the shop PC's browser", "pc.disable": "Switched a person off (shop PC)", "pc.enable": "Switched a person on (shop PC)", "pc.device": "Changed a device (shop PC)" };
-const SHOP = [-76.7312, 39.3214], TRACK = "https://bloomingtreasure.com/pages/track#";
+const SHOP = [-76.736782, 39.315908], TRACK = "https://bloomingtreasure.com/pages/track#";
 const app = document.getElementById("app"), pick = document.getElementById("pick");
 let home = null, route = { view: "today" }, mounted = "", viewBox, drawerBox, busy = false, detail = null, cust = null, team = null;
 const isOwner = () => home && home.me.role === "owner";
@@ -44,9 +45,32 @@ const notOut = o => o.fulfil === "delivery" && o.due_date === home.today && ["re
 // anywhere else the best we can do is the app's local address, which only answers on the shop PC while the app is open.
 const STUDIOS = { card: ["Card Studio", "http://localhost:5070/"], ribbon: ["Ribbon Studio", "http://localhost:5075/"] };
 const ON_SHOP_PC = ["localhost", "127.0.0.1"].includes(location.hostname);
-async function openStudio(app, find) {
+// Since 2026-11-29 a studio opens INSIDE the Orders app (one window, no start-up wait): a panel over the screen with the
+// studio's own page in a frame that is kept alive once loaded. `own` = the old way, the studio's separate window.
+const studio = { box: null, frames: {}, app: "" };
+function hideStudio() { if (studio.box) studio.box.hidden = true; studio.app = ""; document.body.classList.remove("studio-on"); for (const b of document.querySelectorAll(".nav[data-s]")) b.removeAttribute("aria-current"); }
+async function openStudio(app, find, own) {
   const [name, url] = STUDIOS[app], link = url + (find ? "#find=" + encodeURIComponent(find) : "");
   if (!ON_SHOP_PC) { toast(name + " runs on the shop PC. Open the Orders tool there."); return; }
+  if (!own) {
+    let j;
+    try { j = await (await fetch("/api/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ app, embed: true }) })).json(); }
+    catch (e) { return openStudio(app, find, true); }       // an older local server: fall back to the separate window
+    if (!j.ok) return toast(j.why || name + " could not be opened.", true);
+    if (!studio.box) document.body.append(studio.box = el("div", { id: "studio", hidden: true },
+      el("div", { class: "stbar" }, el("button", { class: "btn s", type: "button", onclick: hideStudio }, icon("back", 15), " Back to orders"), studio.title = el("b", {}),
+        el("div", { class: "grow" }), el("button", { class: "btn s q", type: "button", onclick: () => openStudio(studio.app, "", true) }, "Open in its own window")),
+      studio.hold = el("div", { class: "sframes" })));
+    // a new address with the order in it: the studio's page reads "#find=" when it loads and whenever it changes
+    const src = url + (find ? "#find=" + encodeURIComponent(find) + "&t=" + Date.now() : "");
+    let f = studio.frames[app];
+    if (!f) studio.hold.append(f = studio.frames[app] = el("iframe", { src, title: name, allow: "clipboard-write" }));
+    else if (find) f.src = src;
+    for (const [k, x] of Object.entries(studio.frames)) x.hidden = k !== app;
+    studio.app = app; studio.title.textContent = name; studio.box.hidden = false; document.body.classList.add("studio-on");
+    for (const b of document.querySelectorAll(".nav[data-s]")) { if (b.dataset.s === app) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); }
+    return;
+  }
   toast("Opening " + name + "…");
   try {
     const r = await fetch("/api/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ app, find: find || "" }) }), j = await r.json();
@@ -97,7 +121,7 @@ function nextStep(o) {
 }
 
 // ------------------------------------------------------------------------------------------ shell + routes
-function go(view, extra = "") { location.hash = "#/" + view + extra; }
+function go(view, extra = "") { hideStudio(); location.hash = "#/" + view + extra; }
 // Opening a popup adds a step to the browser history; closing it steps back, so the Back button never re-opens a closed popup.
 const openOrder = id => { drawer.pushed = true; go(route.view, "/o/" + id); }, openCustomer = id => { drawer.pushed = true; go(route.view, "/c/" + id); };
 function closeDrawer() { if (drawer.pushed && (route.order || route.customer)) history.back(); else go(route.view); }
@@ -125,12 +149,13 @@ function shell() {
   app.replaceChildren(
     el("nav", { class: "side", "aria-label": "Sections" }, el("div", { class: "brand", style: "order:-1" }, "Blooming Treasure", el("small", {}, "Orders")), pick(true),
       el("div", { class: "more" }, pick(false),
-        ON_SHOP_PC && el("button", { class: "nav", type: "button", style: "order:30", title: "Opens the card writer (pen plotter) on the shop PC.", onclick: () => openStudio("card") }, icon("card", 20), el("span", {}, "Card Studio")),
-        ON_SHOP_PC && el("button", { class: "nav", type: "button", style: "order:31", title: "Opens the banner ribbon printer app on the shop PC.", onclick: () => openStudio("ribbon") }, icon("ribbon", 20), el("span", {}, "Ribbon Studio")),
+        ON_SHOP_PC && el("button", { class: "nav", type: "button", "data-s": "card", style: "order:30", title: "Opens the card writer (pen plotter) on the shop PC.", onclick: () => openStudio("card") }, icon("card", 20), el("span", {}, "Card Studio")),
+        ON_SHOP_PC && el("button", { class: "nav", type: "button", "data-s": "ribbon", style: "order:31", title: "Opens the banner ribbon printer app on the shop PC.", onclick: () => openStudio("ribbon") }, icon("ribbon", 20), el("span", {}, "Ribbon Studio")),
         el("div", { class: "me", style: "order:51" }, home.me.name + " · " + (home.me.role === "florist" ? "staff" : home.me.role), el("br"), el("button", { type: "button", onclick: async () => await ask("Sign out on this device?", "Sign out") && signOut() }, "Sign out"))),
       el("button", { class: "nav morebtn", type: "button", style: "order:40", "aria-label": "More sections", onclick: e => e.currentTarget.parentElement.classList.toggle("open") }, icon("more", 20), el("span", {}, "More")),
       el("div", { class: "sp", style: "order:50" })),
-    el("main", {}, el("div", { class: "top" }, el("div", { class: "find" }, icon("search", 16), find), el("div", { class: "grow" }), el("span", { id: "mode" }), el("button", { class: "pill", id: "health", type: "button", onclick: systemBox })), viewBox),
+    el("main", {}, el("div", { class: "top" }, el("div", { class: "find" }, icon("search", 16), find), el("div", { class: "grow" }), el("span", { id: "mode" }),
+      el("button", { class: "btn s p", id: "newbtn", type: "button", title: "Type in a pickup or carry-out order", "aria-label": "New order", onclick: () => go("neworder") }, "+", el("span", { class: "hide-m" }, " New order")), el("button", { class: "pill", id: "health", type: "button", onclick: systemBox })), viewBox),
     drawerBox);
 }
 function health() {
@@ -160,12 +185,14 @@ function show() {
 }
 function gate(state) {
   clearInterval(gate.t);
-  const msg = { none: ["Open this page from your personal link.", "Ask the owner for your link."],
+  const msg = { none: ["Sign in", "Type the access code the owner gave you. It works once; after that this device stays signed in."],
     pending: ["This device is waiting for approval", `Ask the owner to approve “${deviceLabel()}” under Team in the dashboard. This page will open by itself once approved.`],
     blocked: ["This device has been blocked", "Ask the owner if you think this is a mistake."],
-    gone: ["This link is no longer active", "Ask the owner for a new one."], offline: ["Can't reach the order system", "Checking again every few seconds…"] }[state];
+    gone: ["This sign-in is no longer active", "Ask the owner for a new access code and type it here."], offline: ["Can't reach the order system", "Checking again every few seconds…"] }[state];
   app.replaceChildren(el("div", { class: "gate" }, el("h1", {}, msg[0]), el("p", { class: "sub" }, msg[1]),
-    state === "none" || state === "offline" ? null : el("button", { class: "btn q", type: "button", onclick: signOut }, "Use a different link")));
+    (state === "none" || state === "gone") && codeBox(r => r.role === "driver" ? location.replace(ON_SHOP_PC ? "driver.html" : PUBLIC.driver) : start()),
+    (state === "none" || state === "gone") && el("small", { class: "sub" }, "The owner makes a code under Team. A personal link still works too: just open it."),
+    state === "pending" || state === "blocked" ? el("button", { class: "btn q", type: "button", onclick: signOut }, "Sign in as someone else") : null));
   if (state === "pending" || state === "offline") gate.t = setInterval(async () => { if (await hello() === "approved") { clearInterval(gate.t); start(); } }, 8000);
 }
 async function start() {
@@ -175,6 +202,7 @@ async function start() {
   const early = Promise.all([rpc("dash_home"), rpc("dash_chats").catch(() => null)]).catch(() => null);
   const s = await hello();
   if (s !== "approved") return gate(s);
+  if (auth.role === "driver") return location.replace(ON_SHOP_PC ? "driver.html" : PUBLIC.driver);      // a driver's sign-in opens the driver page
   try { await refresh(await early); } catch (e) { return home || gate("offline"); }
   mounted = ""; shell(); show();
 }
@@ -494,6 +522,114 @@ views.orders = { title: "Orders", mount(box) {
     O.rows.length < O.total && el("div", { class: "row" }, B(O.loading ? "Loading…" : "Show more", () => loadOrders(true), "q")));
 } };
 
+// ------------------------------------------------------------------------------------------ New order (pickup + carry-out)
+// Type the order here; the shop PC turns it into a Shopify draft order and hands back a secure pay link. The card is
+// typed on Shopify's own page (never in this app), or the order is marked paid by cash / other. Once paid it is a normal
+// Shopify order and shows on the board within a minute (pickup = listed as a phone order, carry-out = as a walk-in).
+const ITEM_HINTS = ["Florist Choice", "Dozen roses", "Wrapped bouquet", "Vase arrangement", "Vase", "Plant", "Balloon", "Chocolates", "Custom Banner", "Sympathy arrangement"];
+const blankOrder = () => ({ kind: "pickup", first_name: "", last_name: "", phone: "", email: "", text_ok: false, date: shopToday(), time: "", items: [{ name: "", price: "", qty: 1 }], card: "", notes: "", discount: "" });
+const N = { f: null, cur: null, list: [], t: 0, since: 0 };
+const shopToday = () => new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10);       // the shop's day, near enough for a default
+const num = v => { const n = parseFloat(String(v).replace(/[^0-9.]/g, "")); return isFinite(n) ? n : 0; };
+const nTotals = f => { const items = f.items.reduce((a, i) => a + num(i.price) * Math.max(1, parseInt(i.qty) || 1), 0), off = Math.min(items, num(f.discount)), tax = Math.round((items - off) * 6) / 100; return { items, off, tax, total: items - off + tax }; };
+const usPhone = v => { const d = String(v || "").replace(/\D/g, ""); return d.length === 10 ? "+1" + d : d.length === 11 && d[0] === "1" ? "+" + d : ""; };
+const N_STATE = { wanted: "Sending to Shopify…", working: "Sending to Shopify…", drafted: "Waiting for payment", paid: "Paid", cancelled: "Cancelled", failed: "Did not go through" };
+async function nDo(action, arg) {
+  try { N.cur = await call("dash_order_new_do", { p_id: N.cur.id, p_action: action, p_arg: arg || {} }); nWatch(); views.neworder.paint(); return true; } catch (e) { toast(e.message, true); return false; }
+}
+function nWatch() {         // while an order is on its way to Shopify or waiting to be paid: ask again every 2.5 s
+  clearInterval(N.t);
+  N.t = setInterval(async () => {
+    if (route.view !== "neworder" || !N.cur || !["wanted", "working", "drafted"].includes(N.cur.state)) return clearInterval(N.t);
+    try { const a = await rpc("dash_order_new_list", { p_id: N.cur.id }); if (a && N.cur && a.id === N.cur.id && JSON.stringify(a) !== JSON.stringify(N.cur)) {
+      const was = N.cur.state; N.cur = a; views.neworder.paint(); if (a.state === "paid" && was !== "paid") { toast("Paid. Order " + (a.shop.order || "") + " is in."); nList(); } } } catch (e) { /* next round */ }
+  }, 2500);
+}
+async function nList() { try { N.list = await call("dash_order_new_list", {}); if (route.view === "neworder") views.neworder.paintList(); } catch (e) { /* the list is a convenience */ } }
+async function nSave() {
+  const f = N.f, phone = usPhone(f.phone), t = nTotals(f);
+  const bad = !f.first_name.trim() ? "Add the customer's first name." : f.phone.trim() && !phone ? "The mobile number needs 10 digits." : f.email.trim() && !/^\S+@\S+\.\S+$/.test(f.email.trim()) ? "That email does not look right." :
+    f.kind === "pickup" && !f.date ? "Pick the pickup day." : f.items.some(i => !i.name.trim() || num(i.price) <= 0) ? "Each item needs a name and a price." : t.total <= 0 ? "The total is $0." : "";
+  if (bad) return toast(bad, true);
+  const form = { kind: f.kind, first_name: f.first_name.trim(), last_name: f.last_name.trim(), phone, email: f.email.trim(), text_ok: !!(phone && f.text_ok),
+    date: f.kind === "pickup" ? f.date : "", time: f.kind === "pickup" ? f.time : "", card: f.card.trim(), notes: f.notes.trim(), discount: num(f.discount) ? num(f.discount).toFixed(2) : "",
+    items: f.items.map(i => ({ name: i.name.trim(), price: num(i.price).toFixed(2), qty: Math.max(1, parseInt(i.qty) || 1) })) };
+  try { N.cur = await call("dash_order_new", { p_form: form }); N.since = Date.now(); N.f = blankOrder(); nWatch(); views.neworder.paint(); scrollTo(0, 0); nList(); } catch (e) { toast(e.message, true); }
+}
+function nPaidHow() {
+  const m = modal("How was it paid?", el("p", { class: "sub", style: "margin:0" }, "This marks the order as paid in Shopify without a card. Use it only when you have the money."),
+    el("div", { class: "acts" }, [["cash", "Cash"], ["card reader", "Card reader"], ["zelle", "Zelle"], ["other", "Other"]].map(([v, t]) => B(t, async () => { m.remove(); await nDo("paid", { how: v }); }, "p")), B("Go back", () => m.remove(), "q")));
+}
+views.neworder = { title: "New order", mount(box) {
+  if (!N.f) N.f = blankOrder();
+  this.main = el("div"); this.listBox = el("div");
+  box.append(el("h1", {}, "New order"), el("p", { class: "sub" }, "For pickup and carry-out orders. The card is typed on Shopify's secure page, never here."), this.main, this.listBox);
+  this.paint(); nList(); if (N.cur) nWatch();
+}, update() { /* typing must not be disturbed: this screen repaints itself only when its own order changes */ },
+paintList() {
+  const rows = N.list.filter(a => !N.cur || a.id !== N.cur.id).slice(0, 8);
+  this.listBox.replaceChildren(rows.length ? el("div", { class: "card", style: "margin-top:14px" }, el("h2", {}, "Typed in lately"), el("div", { class: "olist" }, rows.map(a =>
+    prow("nrow", () => { N.cur = a; nWatch(); this.paint(); scrollTo(0, 0); }, [a.form.first_name, a.form.last_name].filter(Boolean).join(" "), a.shop.total ? money(a.shop.total) : "",
+      (a.form.kind === "carryout" ? "Carry-out" : "Pickup " + (a.form.date ? fmtDate(a.form.date) : "")) + " · " + a.form.items.map(i => i.name).join(", "), "", N_STATE[a.state] + (a.shop.order ? " · " + a.shop.order : ""))))) : "");
+},
+paint() { if (N.cur) this.done(); else this.form(); this.paintList(); },
+form() {
+  const f = N.f, sum = el("div", { class: "nsum" }), textRow = el("label", { class: "row check" }), rows = el("div", { class: "nitems" }), when = el("div", { class: "ngrid" });
+  const inp = (key, ph, more = {}) => el("input", { class: "in", value: f[key], placeholder: ph, "aria-label": ph, oninput: e => { f[key] = e.target.value; side(); }, ...more });
+  const totals = () => { const t = nTotals(f); sum.replaceChildren(el("span", {}, "Items ", el("b", {}, money(t.items))), t.off ? el("span", {}, "Discount ", el("b", {}, "-" + money(t.off))) : "", el("span", {}, "Tax (6%) ", el("b", {}, money(t.tax))), el("span", { class: "tot" }, "Total ", el("b", {}, money(t.total)))); };
+  const side = () => { textRow.hidden = !usPhone(f.phone); totals(); };
+  const drawItems = () => rows.replaceChildren(...f.items.map((it, i) => el("div", { class: "nitem" },
+    el("input", { class: "in", value: it.name, placeholder: "Item", "aria-label": "Item " + (i + 1), list: "nhints", maxlength: 120, oninput: e => { it.name = e.target.value; } }),
+    el("input", { class: "in", value: it.qty, inputmode: "numeric", "aria-label": "How many", title: "How many", maxlength: 2, oninput: e => { it.qty = e.target.value; totals(); } }),
+    el("input", { class: "in", value: it.price, inputmode: "decimal", placeholder: "$", "aria-label": "Price of item " + (i + 1), maxlength: 8, oninput: e => { it.price = e.target.value; totals(); } }),
+    f.items.length > 1 ? el("button", { class: "btn s q", type: "button", "aria-label": "Remove this item", onclick: () => { f.items.splice(i, 1); drawItems(); totals(); } }, icon("close", 14)) : el("span"))));
+  const drawWhen = () => { when.hidden = f.kind !== "pickup"; when.replaceChildren(
+    el("label", { class: "f" }, "Pickup day", el("input", { class: "in", type: "date", value: f.date, min: shopToday(), oninput: e => { f.date = e.target.value; } })),
+    el("label", { class: "f" }, "Around", el("select", { class: "in", onchange: e => { f.time = e.target.value; } }, ["", "9:00 AM", "10:00 AM", "11:00 AM", "12:00 PM", "1:00 PM", "2:00 PM", "3:00 PM", "4:00 PM", "5:00 PM", "6:00 PM"].map(t => el("option", { value: t, selected: t === f.time }, t || "Any time"))))); };
+  const kind = el("div", { class: "nkind", role: "tablist" }, [["pickup", "Pickup later"], ["carryout", "Carry-out now"]].map(([v, t]) =>
+    el("button", { type: "button", role: "tab", "aria-selected": String(f.kind === v), onclick: e => { f.kind = v; for (const b of kind.children) b.setAttribute("aria-selected", String(b === e.currentTarget)); drawWhen(); } }, t)));
+  textRow.append(el("input", { type: "checkbox", checked: f.text_ok, onchange: e => { f.text_ok = e.target.checked; } }), "They said yes to texts about this order (ask first)");
+  this.main.replaceChildren(el("div", { class: "card nform" }, kind,
+    el("div", { class: "ngrid" }, inp("first_name", "First name", { maxlength: 40, autocomplete: "off" }), inp("last_name", "Last name", { maxlength: 40, autocomplete: "off" }),
+      inp("phone", "Mobile", { inputmode: "tel", maxlength: 20, autocomplete: "off" }), inp("email", "Email (optional)", { inputmode: "email", maxlength: 120, autocomplete: "off", autocapitalize: "none" })),
+    textRow, when,
+    el("b", { class: "nlab" }, "What they are buying"), el("datalist", { id: "nhints" }, ITEM_HINTS.map(h => el("option", { value: h }))), rows,
+    el("div", { class: "row" }, B("+ Add an item", () => { f.items.push({ name: "", price: "", qty: 1 }); drawItems(); rows.lastChild.firstChild.focus(); }, "s q"), el("div", { class: "grow" }),
+      el("label", { class: "row ndisc" }, "Discount $", el("input", { class: "in", value: f.discount, inputmode: "decimal", maxlength: 8, "aria-label": "Discount in dollars", oninput: e => { f.discount = e.target.value; totals(); } }))),
+    el("textarea", { class: "in", placeholder: "Card message (optional)", "aria-label": "Card message", maxlength: 600, oninput: e => { f.card = e.target.value; } }, f.card),
+    el("textarea", { class: "in", placeholder: "Notes for the shop (optional)", "aria-label": "Notes for the shop", maxlength: 600, style: "min-height:44px", oninput: e => { f.notes = e.target.value; } }, f.notes),
+    sum, el("div", { class: "acts" }, B("Save and take payment", nSave, "p"), B("Clear", () => { N.f = blankOrder(); this.form(); }, "q"))));
+  drawItems(); drawWhen(); side();
+},
+done() {
+  const a = N.cur, f = a.form, s = a.shop || {}, asks = a.asks || {}, who = [f.first_name, f.last_name].filter(Boolean).join(" "), est = nTotals({ items: f.items, discount: f.discount });
+  const waiting = ["wanted", "working"].includes(a.state), slow = waiting && Date.now() - new Date(a.at) > 25000;
+  const line = (k, v, cls) => el("div", { class: "row " + (cls || "") }, el("span", { class: "grow" }, k), el("b", {}, v));
+  const again = B("New order", () => { clearInterval(N.t); N.cur = null; this.paint(); nList(); }, a.state === "drafted" || waiting ? "q" : "p");
+  this.main.replaceChildren(el("div", { class: "card ndone" },
+    el("div", { class: "row" }, el("h2", { class: "grow", style: "margin:0" }, who + " · " + (f.kind === "carryout" ? "Carry-out" : "Pickup" + (f.date ? " " + fmtDate(f.date) : "") + (f.time ? ", " + f.time : ""))),
+      el("span", { class: "tag " + (a.state === "paid" ? "" : a.state === "failed" || a.state === "cancelled" ? "b" : "w") }, N_STATE[a.state])),
+    el("div", { class: "nlines" }, f.items.map(i => line((i.qty > 1 ? i.qty + " × " : "") + i.name, money(num(i.price) * i.qty))), est.off ? line("Discount", "-" + money(est.off)) : "",
+      line("Tax", s.tax != null ? money(s.tax) : "about " + money(est.tax)), line("Total", s.total != null ? money(s.total) : "about " + money(est.total), "tot")),
+    waiting && el("p", { class: "sub", style: "margin:0" }, slow ? "This is taking longer than usual. The shop PC makes the Shopify order: is it on?" : "Making the order in Shopify. A few seconds…"),
+    a.state === "failed" && el("p", { class: "bad", style: "margin:0" }, s.error || "It could not be made in Shopify."),
+    s.error && a.state === "drafted" && el("small", { class: "bad" }, s.error),
+    a.state === "drafted" && [el("div", { class: "acts" },
+        el("a", { class: "btn p", href: s.pay_url, target: "_blank", rel: "noopener" }, "Take the card now"),
+        f.phone && f.text_ok && B(asks.text === "sent" ? "Pay link texted ✓" : asks.text === "wanted" ? "Texting…" : "Text the pay link", () => nDo("text"), "", { disabled: asks.text === "wanted" }),
+        f.email && B(asks.email === "sent" ? "Pay link emailed ✓" : asks.email === "wanted" ? "Emailing…" : "Email the pay link", () => nDo("email"), "", { disabled: asks.email === "wanted" }),
+        B("Copy the pay link", () => copyText(s.pay_url, "Pay link"), "q")),
+      el("small", { class: "sub" }, "“Take the card now” opens Shopify's secure pay page: type the card there. This screen turns to Paid by itself." + (asks.text && /^not sent/.test(asks.text) ? " The text could not be sent (" + asks.text.slice(10) + ")." : "")),
+      el("div", { class: "acts" }, B(asks.paid ? "Marking it paid…" : "Paid by cash / other", nPaidHow, "s", { disabled: !!asks.paid && asks.paid !== "not done" }),
+        B(asks.cancel === true ? "Cancelling…" : "Cancel this order", async () => await ask("Cancel this order? The pay link stops working.", "Cancel the order") && nDo("cancel"), "s d", { disabled: asks.cancel === true }), again)],
+    a.state === "paid" && [el("p", { class: "npaid" }, icon("check", 22), ` Paid${s.how && s.how !== "card on Shopify" ? " (" + s.how + ")" : ""}. Order ${s.order || ""}`),
+      el("small", { class: "sub" }, f.kind === "carryout" ? "It is in Shopify as paid and handed over, and shows under Orders within a minute." : "It is in Shopify and shows on the board within a minute."),
+      el("div", { class: "acts" }, again, B("Go to Today", () => go("today"), "q"))],
+    (a.state === "cancelled" || a.state === "failed") && el("div", { class: "acts" }, again,
+      a.state === "failed" && B("Try again", async () => { try { N.cur = await call("dash_order_new", { p_form: f }); nWatch(); this.paint(); } catch (e) { toast(e.message, true); } }, "q")),
+    waiting && el("div", { class: "acts" }, B("Cancel this order", async () => await ask("Cancel this order?", "Cancel the order") && nDo("cancel"), "s d"), again)));
+} };
+
 // ------------------------------------------------------------------------------------------ Deliveries + live map
 const D = { day: "today" };
 let mapLib, mapStyle;
@@ -578,17 +714,18 @@ views.deliveries = { title: "Deliveries", mount(box) {
 function burqLine(o, compact) {
   const b = o.burq, test = b && b.test ? el("span", { class: "tag w", title: "Test mode: no courier is booked and nothing is charged." }, "TEST") : null;
   if (!b || b.state === "failed" || (b.state === "booked" && b.test)) return el("span", { class: "acts" },
-    B("Burq it", () => act(o, "burq_quote", {}, true), compact ? "s" : ""), b && b.state === "failed" && el("small", { class: "tag b" }, b.error || "Burq request failed"),
+    B("Burq it", () => act(o, "burq_quote", {}, true), compact ? "s" : "", { title: "Books the cheapest courier by itself when it costs $18 or less. Over $18 it shows the prices and waits for your OK." }), b && b.state === "failed" && el("small", { class: "tag b" }, b.error || "Burq request failed"),
     b && b.state === "booked" && el("small", { class: "sub" }, "Test booking worked. No courier was booked."));
-  if (b.state === "quote_wanted") return el("span", { class: "acts" }, el("small", {}, "Getting Burq's price…"), B("Cancel", () => act(o, "burq_cancel", {}, true), "q s"));
+  if (b.state === "quote_wanted") return el("span", { class: "acts" }, el("small", {}, "Finding the cheapest courier…"), B("Cancel", () => act(o, "burq_cancel", {}, true), "q s"));
   if (b.state === "book_wanted") return el("small", {}, "Booking the courier…");
-  if (b.state === "booked") return el("small", {}, "Burq courier booked.");
+  if (b.state === "booked") { const k = b.quote || {};
+    return el("small", {}, "Burq courier booked" + (k.provider ? `: ${k.provider}, ${money(k.fee)}` : "") + (k.auto ? " (the cheapest, booked by itself)" : "") + "."); }
   const q = b.quote || {}, opts = q.options && q.options.length ? q.options : [q];      // up to three couriers, cheapest first
   if (compact) return el("span", { class: "acts" }, test, el("b", {}, (opts.length > 1 ? "Burq from " : "Burq: ") + money(opts[0].fee)), B(opts.length > 1 ? `Choose (${opts.length} prices)` : "See price", () => openOrder(o.id), "p s"),
     B("Cancel", () => act(o, "burq_cancel", {}, true), "q s"));
   const book = x => async () => await ask(`Book ${x.provider || "a Burq courier"} for ${label(o)} at ${money(x.fee)}?` + (b.test ? "\n\nTEST MODE: no courier is booked, nothing is charged." : "\n\nThis books a real courier and Burq will charge the shop."), "Book it")
     && act(o, "burq_book", { job: b.id, quote: x.quote_id }, true);
-  return el("div", { class: "burq3" }, el("div", { class: "acts" }, test, el("b", {}, "Burq prices, cheapest first"), B("Cancel", () => act(o, "burq_cancel", {}, true), "q s")),
+  return el("div", { class: "burq3" }, el("div", { class: "acts" }, test, el("b", {}, q.over ? `Over $${q.over}: your OK is needed. Cheapest first` : "Burq prices, cheapest first"), B("Cancel", () => act(o, "burq_cancel", {}, true), "q s")),
     opts.map((x, i) => el("div", { class: "row" }, el("b", {}, money(x.fee)), el("span", { class: "grow" }, [x.provider, x.dropoff_eta && "there by about " + fmtTime(x.dropoff_eta)].filter(Boolean).join(" · ")),
       B("Book this one", book(x), i ? "s" : "p s"))));
 }
@@ -959,17 +1096,26 @@ async function showLink(name, role, secret) {
 async function teamDo(action, arg, ok) {
   try { team = await call("dash_team_do", { p_action: action, p_arg: arg }); await refresh(); ok && ok(); show(); } catch (e) { toast(e.message, true); }
 }
+async function showCode(p) {
+  let r; try { r = await call("dash_team_code", { p_id: p.id }); } catch (e) { return toast(e.message, true); }
+  modal(`Access code for ${r.name}`, el("div", { class: "bigcode", "aria-label": "Access code " + r.code.split("").join(" ") }, r.code),
+    el("p", { style: "margin:0" }, `Good for ${r.minutes} minutes, and it works once.`),
+    el("p", { class: "sub", style: "margin:0" }, r.role === "driver" ? "On their phone: open blooming-treasure.github.io/deliveries and type this code." : "On their phone: open the Blooming Treasure Orders app (or blooming-treasure.github.io/orders) and type this code.",
+      " That phone then stays signed in until you remove it here."),
+    el("div", { class: "acts" }, B("Copy the code", () => copyText(r.code, "Code"), "s"), B("Done", e => e.target.closest(".modal").remove(), "p")));
+}
 function addPerson() {
   const name = el("input", { class: "in", placeholder: "First name", maxlength: 40 }), role = el("select", { class: "in" }, [["driver", "Driver: the driver page on their phone"], ["florist", "Staff: the dashboard, no team or reports"], ["owner", "Owner: everything"]].map(([v, t]) => el("option", { value: v }, t)));
   const m = modal("Add a person", el("label", { class: "f" }, "Name", name), el("label", { class: "f" }, "What they can use", role),
-    el("div", { class: "acts" }, B("Make their link", async () => { const n = name.value.trim(); if (!n) return name.focus(); const secret = randomSecret(24);
-      await teamDo("add", { name: n, role: role.value, key_hash: await sha256hex(secret) }, () => { m.remove(); showLink(n, role.value, secret); }); }, "p"), B("Cancel", () => m.remove(), "q")));
+    el("div", { class: "acts" }, B("Add and make a code", async () => { const n = name.value.trim(); if (!n) return name.focus();
+      // the person gets a link key nobody ever sees (the database wants one); they sign in with the access code
+      await teamDo("add", { name: n, role: role.value, key_hash: await sha256hex(randomSecret(32)) }, () => { m.remove(); const p = (team || []).filter(x => x.name === n).pop(); p && showCode(p); }); }, "p"), B("Cancel", () => m.remove(), "q")));
   name.focus();
 }
 views.team = { title: "Team", owner: true, mount(box) {
   this.out = el("div", { class: "grid2" });
   box.append(el("div", { class: "row" }, el("h1", { class: "grow", style: "font-family:var(--display);font-weight:500;font-size:1.55rem;color:var(--green)" }, "Team and devices"), B("Add a person", addPerson, "p")),
-    el("p", { class: "sub" }, "Each person has their own link, and it only works on devices you have approved. Switch a person off and their link stops working at once, everywhere."), this.out);
+    el("p", { class: "sub" }, "Each person signs in once on their phone with an access code you make here. Remove a device or switch a person off and it stops working at once."), this.out);
   call("dash_team").then(t => { team = t; this.update(); }).catch(e => toast(e.message, true));
 }, update() {
   if (!team) return this.out.replaceChildren(el("div", { class: "center" }, "Loading…"));
@@ -982,6 +1128,7 @@ views.team = { title: "Team", owner: true, mount(box) {
       el("span", { class: "tag " + (d.status === "approved" ? "" : d.status === "pending" ? "w" : "b") }, d.status === "pending" ? "Waiting" : d.status),
       d.status !== "approved" && B("Approve", () => teamDo("device", { id: d.id, status: "approved" }), "s p"), d.status !== "blocked" && B("Block", () => teamDo("device", { id: d.id, status: "blocked" }), "s d"),
       B("Remove", async () => await ask("Remove this device? It will have to ask again.", "Remove") && teamDo("device", { id: d.id, status: "remove" }), "s q"))) : el("div", { class: "sub" }, "No device has opened this link yet."),
+    p.active && el("div", { class: "acts", style: "margin-top:8px" }, B(p.id === home.me.id ? "Access code for another device of mine" : "Access code", () => showCode(p), "s p", { title: "A code to sign in on a phone: 15 minutes, works once." })),
     p.id !== home.me.id && el("div", { class: "acts", style: "margin-top:8px" },
       B(p.active ? "Switch off" : "Switch on", async () => (!p.active || await ask(`Switch ${p.name} off? Their link stops working at once.`, "Switch off")) && teamDo("active", { id: p.id, active: !p.active }), "s " + (p.active ? "d" : "")),
       B("New link", async () => { if (!await ask(`Make a new link for ${p.name}? The old link and all their devices stop working.`, "Make a new link")) return; const s = randomSecret(24);
