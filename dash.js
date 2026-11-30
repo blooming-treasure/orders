@@ -1153,7 +1153,7 @@ function driversNow(node) {
 // phone) the same requests go through the database to the main shop PC (loop/register_remote.py), which does the Hana
 // part: REG_FAR. Only item names, amounts and prices travel; a request not picked up in 25 s is cancelled.
 const RG = { lines: [], presets: null, q: "", hits: [], sizes: null, busy: false, said: null, edit: null, up: true };
-const REG_FAR = !ON_SHOP_PC, REG_PC = "the main shop PC";
+const REG_FAR = !ON_SHOP_PC || /[?&]far=1\b/.test(location.search), REG_PC = "the main shop PC";      // dash.html?far=1 on the shop PC = behave as another computer would (for testing)
 const regApi = async (path, body) => { const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : { cache: "no-store" }); return r.json(); };
 const regAsk = (action, items, expect) => REG_FAR ? call("dash_register", { p_action: action, p_items: items, p_expect: expect || "" }) : regApi("/api/register", { action, expect, items });
 const regStatus = id => REG_FAR ? call("dash_register_status", { p_id: id }) : regApi("/api/register/status?id=" + id);
