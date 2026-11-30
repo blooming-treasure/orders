@@ -1161,15 +1161,19 @@ function regAdd(code, name, price) {
 const regSub = () => RG.lines.reduce((a, l) => a + l.price * l.qty, 0);
 async function regSend(action) {
   if (RG.busy) return;
-  RG.busy = true; RG.said = { wait: action === "fill" ? "Putting it on Hana's register…" : action === "clear" ? "Clearing Hana's register…" : "Opening the Hana register…" }; views.register.update();
+  // "pay" = our Pay button: the sale goes on Hana's register (unless this very sale was just sent there) and Hana's own
+  // Pay + Process Payment are clicked for you, which wakes the card reader. It waits up to 4 minutes for the card.
+  const onHana = action === "pay" && RG.said && RG.said.ok && RG.said.action === "fill" && RG.said.total ? RG.said.total : "";
+  RG.busy = true; RG.said = { wait: action === "pay" ? "Sending it to the card reader… the reader will show the amount: have the customer tap or insert the card." : action === "fill" ? "Putting it on Hana's register…" : action === "clear" ? "Clearing Hana's register…" : "Opening the Hana register…" }; views.register.update();
   try {
-    const r = await regApi("/api/register", { action, items: RG.lines.map(l => ({ code: l.code, name: l.name, qty: l.qty, price: l.price })) });
+    const r = await regApi("/api/register", { action, expect: onHana, items: RG.lines.map(l => ({ code: l.code, name: l.name, qty: l.qty, price: l.price })) });
     if (!r.ok) throw new Error(r.why || "The Hana register could not be reached");
     let got = null;
-    for (let i = 0; i < 120 && !got; i++) { await new Promise(k => setTimeout(k, 350)); const s = await regApi("/api/register/status?id=" + r.id); if (!s.waiting) got = s; }
-    if (!got) throw new Error("The Hana register window did not answer. Look at it: it may be loading or asking you to sign in.");
+    for (let i = 0; i < (action === "pay" ? 760 : 120) && !got; i++) { await new Promise(k => setTimeout(k, 350)); const s = await regApi("/api/register/status?id=" + r.id); if (!s.waiting) got = s; }
+    if (!got) throw new Error(action === "pay" ? "No answer from the Hana register window yet. Look at it before doing anything else: the card may or may not have been charged." : "The Hana register window did not answer. Look at it: it may be loading or asking you to sign in.");
     RG.said = { ...got, action };
     if (action === "fill" && got.ok) RG.sent = RG.lines.map(l => ({ ...l }));
+    if (action === "pay" && got.paid) { RG.paid = { amount: got.amount, lines: RG.lines.length, at: Date.now() }; RG.lines = []; }
   } catch (e) { RG.said = { ok: false, why: e.message, action }; }
   RG.busy = false; views.register.update();
 }
@@ -1217,9 +1221,16 @@ views.register = { title: "Register", icon: "register", shopPc: true, mount(box)
       : el("div", { class: "empty" }, "Tap a button or find an arrangement to start a sale."),
     RG.lines.length ? el("dl", { class: "kv rgtot" }, el("dt", {}, "Subtotal"), el("dd", {}, money(sub)), el("dt", {}, "Maryland tax (6%, Hana works out the exact figure)"), el("dd", {}, money(tax)),
       el("dt", {}, el("b", {}, "Total")), el("dd", {}, el("b", {}, money(sub + tax)))) : null,
-    el("div", { class: "acts" }, el("button", { class: "btn p rggo", type: "button", disabled: RG.busy || !RG.lines.length, onclick: () => regSend("fill") }, RG.busy ? "Working…" : "Send to Hana register"),
+    el("div", { class: "acts" }, el("button", { class: "btn p rggo", type: "button", disabled: RG.busy || !RG.lines.length, onclick: () => regSend("pay"),
+        title: "Puts the sale on Hana's register and sends the amount to the card reader, as if you pressed Pay in Hana." }, RG.busy ? "Working…" : `Pay ${money(sub + tax)} on the card reader`),
+      B("Only put it on Hana's register", () => regSend("fill"), "q", { disabled: RG.busy || !RG.lines.length, title: "For cash, a split payment or anything else you finish in Hana yourself." }),
       B("Clear this sale", () => { RG.lines = []; RG.said = null; this.update(); }, "q", { disabled: RG.busy || !RG.lines.length })),
     s && s.wait ? el("small", { class: "sub" }, s.wait)
+      : s && s.action === "pay" && s.paid ? el("div", { class: "rgok" }, el("b", {}, `Paid${s.amount ? " $" + s.amount : ""}. Hana saved the sale.`),
+          el("span", {}, s.said ? "Hana said: " + s.said.replace(/^ok: /, "") : "The register is ready for the next sale."))
+      : s && s.action === "pay" ? el("div", { class: "rgbad" }, el("b", {}, "Not paid through this screen"), el("span", {}, s.why || "Something went wrong."),
+          el("div", { class: "acts" }, B("Show the Hana register", () => regSend("show"), "q"),
+            B("Clear Hana's register", async () => await ask("Clear the sale that is open on Hana's register? Only do this if the card was NOT charged and nobody is in the middle of paying.", "Clear it") && regSend("clear"), "d")))
       : s && s.ok && s.action === "fill" ? el("div", { class: "rgok" }, el("b", {}, `On Hana's register: ${s.total ? "$" + s.total : "sent"}` + (s.register ? ` · ${s.register}` : "")),
           el("span", {}, `Hana's figures: subtotal $${s.sub}, tax $${s.tax}. Press Pay in the Hana register window and take the card on the reader as usual.`),
           el("div", { class: "acts" }, B("Start the next sale", () => { RG.lines = []; RG.said = null; this.update(); }, "p"), B("Show the Hana register", () => regSend("show"), "q")))
