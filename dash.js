@@ -1148,9 +1148,16 @@ function driversNow(node) {
 // Owner 2026-11-30: ringing up a walk-in in Hana is slow because every item is typed. Here a sale is built with one-tap
 // buttons (and the website's arrangements with their prices); "Send to Hana register" then puts it on HANA'S own
 // Cash & Carry screen (a small window on this PC, loop/register_window.py), where Hana works out the tax and Hana's
-// Pay button runs the card reader. This screen never takes a payment. Shop PC only.
-const RG = { lines: [], presets: null, q: "", hits: [], sizes: null, busy: false, said: null, edit: null };
+// Pay button runs the card reader. This screen never takes a payment.
+// On the main shop PC it talks to that PC's own local server. On ANY OTHER signed-in computer (the front counter, a
+// phone) the same requests go through the database to the main shop PC (loop/register_remote.py), which does the Hana
+// part: REG_FAR. Only item names, amounts and prices travel; a request not picked up in 25 s is cancelled.
+const RG = { lines: [], presets: null, q: "", hits: [], sizes: null, busy: false, said: null, edit: null, up: true };
+const REG_FAR = !ON_SHOP_PC, REG_PC = "the main shop PC";
 const regApi = async (path, body) => { const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : { cache: "no-store" }); return r.json(); };
+const regAsk = (action, items, expect) => REG_FAR ? call("dash_register", { p_action: action, p_items: items, p_expect: expect || "" }) : regApi("/api/register", { action, expect, items });
+const regStatus = id => REG_FAR ? call("dash_register_status", { p_id: id }) : regApi("/api/register/status?id=" + id);
+const regPresets = async () => { if (!REG_FAR) return regApi("/api/register/presets"); const r = await call("dash_register_presets"); RG.up = r.up !== false; return r; };
 function regAdd(code, name, price) {
   price = Math.round(Number(price) * 100) / 100;
   if (!name || !(price > 0)) return toast("That item needs a name and a price", true);
@@ -1166,27 +1173,31 @@ async function regSend(action) {
   const onHana = action === "pay" && RG.said && RG.said.ok && RG.said.action === "fill" && RG.said.total ? RG.said.total : "";
   RG.busy = true; RG.said = { wait: action === "pay" ? "Sending it to the card reader… the reader will show the amount: have the customer tap or insert the card." : action === "fill" ? "Putting it on Hana's register…" : action === "clear" ? "Clearing Hana's register…" : "Opening the Hana register…" }; views.register.update();
   try {
-    const r = await regApi("/api/register", { action, expect: onHana, items: RG.lines.map(l => ({ code: l.code, name: l.name, qty: l.qty, price: l.price })) });
-    if (!r.ok) throw new Error(r.why || "The Hana register could not be reached");
+    const r = await regAsk(action, RG.lines.map(l => ({ code: l.code, name: l.name, qty: l.qty, price: l.price })), onHana);
+    if (!r.ok) { if (r.down) RG.up = false; throw new Error(r.why || "The Hana register could not be reached"); }
+    RG.up = true;
     let got = null;
-    for (let i = 0; i < (action === "pay" ? 760 : 120) && !got; i++) { await new Promise(k => setTimeout(k, 350)); const s = await regApi("/api/register/status?id=" + r.id); if (!s.waiting) got = s; }
-    if (!got) throw new Error(action === "pay" ? "No answer from the Hana register window yet. Look at it before doing anything else: the card may or may not have been charged." : "The Hana register window did not answer. Look at it: it may be loading or asking you to sign in.");
+    const step = REG_FAR ? 800 : 350, tries = Math.ceil((action === "pay" ? 340000 : REG_FAR ? 100000 : 42000) / step);      // far: the database ends the wait itself
+    for (let i = 0; i < tries && !got; i++) { await new Promise(k => setTimeout(k, step)); const s = await regStatus(r.id).catch(e => { if (!REG_FAR) throw e; return { waiting: true }; }); if (!s.waiting) got = s; }
+    if (!got) throw new Error(action === "pay" ? (REG_FAR ? "No answer from the main shop PC yet. Before doing anything else, look in Hana (Orders) whether this sale is there as paid: the card may or may not have been charged."
+      : "No answer from the Hana register window yet. Look at it before doing anything else: the card may or may not have been charged.") : "The Hana register window did not answer. Look at it: it may be loading or asking you to sign in.");
+    if (got.down) RG.up = false;
     RG.said = { ...got, action };
     if (action === "fill" && got.ok) RG.sent = RG.lines.map(l => ({ ...l }));
     if (action === "pay" && got.paid) { RG.paid = { amount: got.amount, lines: RG.lines.length, at: Date.now() }; RG.lines = []; }
   } catch (e) { RG.said = { ok: false, why: e.message, action }; }
   RG.busy = false; views.register.update();
 }
-views.register = { title: "Register", icon: "register", shopPc: true, mount(box) {
+views.register = { title: "Register", icon: "register", mount(box) {
   this.left = el("div", { class: "card rgl" }); this.right = el("div", { class: "card rgr" });
   this.find = el("input", { class: "in", type: "search", placeholder: "Find an arrangement from the website…", "aria-label": "Find a website arrangement",
     oninput: e => { RG.q = e.target.value; RG.sizes = null; RG.hits = catFind(RG.q).filter(p => !p.plain); this.update(); } });
   this.cn = el("input", { class: "in grow", type: "text", maxlength: 120, placeholder: "Something else (name)", "aria-label": "Item name" });
   this.cp = el("input", { class: "in", type: "number", min: "0", step: "0.01", inputmode: "decimal", placeholder: "$", style: "max-width:110px", "aria-label": "Item price",
     onkeydown: e => { if (e.key === "Enter") this.custom(); } });
-  box.append(el("div", { class: "headline" }, el("h1", {}, "Register"), el("small", { class: "sub" }, "Walk-in sales: build it here, the card is taken on Hana's register")), el("div", { class: "rg" }, this.left, this.right));
+  box.append(el("div", { class: "headline" }, el("h1", {}, "Register"), el("small", { class: "sub" }, REG_FAR ? "Walk-in sales: build it here, the card reader takes the card through Hana" : "Walk-in sales: build it here, the card is taken on Hana's register")), el("div", { class: "rg" }, this.left, this.right));
   catLoad().then(() => { if (route.view === "register") this.update(); });
-  if (!RG.presets) regApi("/api/register/presets").then(r => { RG.presets = r.items || []; this.update(); }).catch(() => { RG.presets = []; this.update(); });
+  if (!RG.presets || REG_FAR) regPresets().then(r => { RG.presets = r.items || []; if (route.view === "register") this.update(); }).catch(() => { RG.presets = RG.presets || []; this.update(); });
   this.update();
 }, custom() {
   regAdd("ITEM", this.cn.value.trim(), this.cp.value); if (this.cn.value.trim() && Number(this.cp.value) > 0) { this.cn.value = ""; this.cp.value = ""; this.cn.focus(); }
@@ -1204,7 +1215,8 @@ views.register = { title: "Register", icon: "register", shopPc: true, mount(box)
   this.left.replaceChildren(
     RG.edit ? this.editor() : [el("div", { class: "rgp" }, (RG.presets || []).map(p => el("button", { class: "rgb", type: "button", onclick: () => regAdd(p.code, p.name, p.price) }, el("b", {}, p.name), el("span", {}, money(p.price)))),
         !RG.presets && el("small", { class: "sub" }, "Loading the buttons…")),
-      isOwner() && el("button", { class: "lnk", type: "button", onclick: () => { RG.edit = (RG.presets || []).map(p => ({ ...p })); this.update(); } }, "Change these buttons")],
+      isOwner() && !REG_FAR && el("button", { class: "lnk", type: "button", onclick: () => { RG.edit = (RG.presets || []).map(p => ({ ...p })); this.update(); } }, "Change these buttons"),
+      REG_FAR && el("small", { class: "sub" }, `The one-tap buttons are changed on ${REG_PC}.`)],
     el("div", { class: "rgs" }, this.find,
       RG.sizes ? el("div", { class: "rgz" }, el("b", {}, RG.sizes.t), el("div", { class: "acts" }, RG.sizes.v.map(v => B(`${v[0]} · ${money(v[1])}`, () => { regAdd("WEB", RG.sizes.t + " - " + v[0], v[1]); }, "s")), B("Back", () => { RG.sizes = null; this.update(); }, "s q")))
         : RG.hits.map(p => el("button", { class: "rgh", type: "button", onclick: () => { if (p.v.length > 1) { RG.sizes = p; this.update(); } else if (p.v.length === 1) regAdd("WEB", p.t, p.v[0][1]); else toast("That arrangement has no price on the website: type it below", true); } },
@@ -1223,20 +1235,24 @@ views.register = { title: "Register", icon: "register", shopPc: true, mount(box)
       el("dt", {}, el("b", {}, "Total")), el("dd", {}, el("b", {}, money(sub + tax)))) : null,
     el("div", { class: "acts" }, el("button", { class: "btn p rggo", type: "button", disabled: RG.busy || !RG.lines.length, onclick: () => regSend("pay"),
         title: "Puts the sale on Hana's register and sends the amount to the card reader, as if you pressed Pay in Hana." }, RG.busy ? "Working…" : `Pay ${money(sub + tax)} on the card reader`),
-      B("Only put it on Hana's register", () => regSend("fill"), "q", { disabled: RG.busy || !RG.lines.length, title: "For cash, a split payment or anything else you finish in Hana yourself." }),
+      !REG_FAR && B("Only put it on Hana's register", () => regSend("fill"), "q", { disabled: RG.busy || !RG.lines.length, title: "For cash, a split payment or anything else you finish in Hana yourself." }),
       B("Clear this sale", () => { RG.lines = []; RG.said = null; this.update(); }, "q", { disabled: RG.busy || !RG.lines.length })),
+    REG_FAR && (RG.up ? el("small", { class: "sub" }, `Card sales only from this computer: Pay sends the sale to ${REG_PC}, which puts it on Hana and wakes the card reader. For cash, ring it up in Hana.`)
+      : el("div", { class: "rgbad" }, el("b", {}, `${REG_PC[0].toUpperCase() + REG_PC.slice(1)} is not answering`), el("span", {}, "It must be switched on and signed in to Windows. Until then, ring walk-in sales up in Hana."),
+          el("div", { class: "acts" }, B("Check again", () => regPresets().then(() => this.update()).catch(() => {}), "q")))),
     s && s.wait ? el("small", { class: "sub" }, s.wait)
       : s && s.action === "pay" && s.paid ? el("div", { class: "rgok" }, el("b", {}, `Paid${s.amount ? " $" + s.amount : ""}. Hana saved the sale.`),
           el("span", {}, s.said ? "Hana said: " + s.said.replace(/^ok: /, "") : "The register is ready for the next sale."))
       : s && s.action === "pay" ? el("div", { class: "rgbad" }, el("b", {}, "Not paid through this screen"), el("span", {}, s.why || "Something went wrong."),
-          el("div", { class: "acts" }, B("Show the Hana register", () => regSend("show"), "q"),
+          REG_FAR && !s.down && !s.wait && el("span", {}, `The Hana register window is on ${REG_PC}. Hana's own Orders list, on any computer, shows whether a sale was paid.`),
+          !s.down && !s.wait && el("div", { class: "acts" }, !REG_FAR && B("Show the Hana register", () => regSend("show"), "q"),
             B("Clear Hana's register", async () => await ask("Clear the sale that is open on Hana's register? Only do this if the card was NOT charged and nobody is in the middle of paying.", "Clear it") && regSend("clear"), "d")))
       : s && s.ok && s.action === "fill" ? el("div", { class: "rgok" }, el("b", {}, `On Hana's register: ${s.total ? "$" + s.total : "sent"}` + (s.register ? ` · ${s.register}` : "")),
           el("span", {}, `Hana's figures: subtotal $${s.sub}, tax $${s.tax}. Press Pay in the Hana register window and take the card on the reader as usual.`),
           el("div", { class: "acts" }, B("Start the next sale", () => { RG.lines = []; RG.said = null; this.update(); }, "p"), B("Show the Hana register", () => regSend("show"), "q")))
       : s && s.ok ? el("small", { class: "sub" }, s.action === "clear" ? "Hana's register is empty again." : "The Hana register window is in front.")
-      : s ? el("div", { class: "rgbad" }, el("b", {}, "Not on Hana's register"), el("span", {}, s.why || "Something went wrong."),
-          el("div", { class: "acts" }, B("Show the Hana register", () => regSend("show"), "q"),
+      : s ? el("div", { class: "rgbad" }, el("b", {}, s.action === "clear" ? "Hana's register was not cleared" : "Not on Hana's register"), el("span", {}, s.why || "Something went wrong."),
+          el("div", { class: "acts" }, !REG_FAR && B("Show the Hana register", () => regSend("show"), "q"),
             s.busy && B("Clear Hana's register", async () => await ask("Clear the sale that is open on Hana's register? Only do this if nobody is in the middle of paying.", "Clear it") && regSend("clear"), "d")))
       : null);
 } };
