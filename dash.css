@@ -517,3 +517,10 @@ button.lnk{background:none;border:0;padding:0;min-height:0;color:var(--green);te
 .tbl tr.dayh td,h3.dayh{background:var(--ivory);color:var(--ink);font-weight:650;font-size:.86rem;letter-spacing:.01em;padding:9px 12px;border-top:2px solid var(--line)}
 h3.dayh{margin:14px 0 6px;border-radius:8px;border:1px solid var(--line)}
 .tbl tr.dayh{cursor:default}
+/* each day's bar in the next of five soft colours (today = green), with a stronger stripe at its left end */
+.tbl tr.dayh.c0 td,h3.dayh.c0{background:#E2F5EA;box-shadow:inset 5px 0 0 #12B76A}
+.tbl tr.dayh.c1 td,h3.dayh.c1{background:#E5EEFB;box-shadow:inset 5px 0 0 #2A78D6}
+.tbl tr.dayh.c2 td,h3.dayh.c2{background:#FFF2D2;box-shadow:inset 5px 0 0 #E09A00}
+.tbl tr.dayh.c3 td,h3.dayh.c3{background:#EEE9FB;box-shadow:inset 5px 0 0 #6250D6}
+.tbl tr.dayh.c4 td,h3.dayh.c4{background:#FCE7E2;box-shadow:inset 5px 0 0 #D9634C}
+.tbl tr.dayh td,h3.dayh{padding-left:16px}

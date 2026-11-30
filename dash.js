@@ -143,13 +143,13 @@ function shell() {
   // Big screens: one sidebar, in the order of `views`. Phones: a bottom bar with the PRIMARY sections + "More", which
   // opens a sheet holding the rest. Same buttons for both: `order` keeps the sidebar order although the DOM is grouped.
   const PRIMARY = ["today", "chat", "orders", "deliveries"];
-  const navs = Object.entries(views).filter(([, v]) => isOwner() || !v.owner).map(([id, v], i) => [id, el("button", { class: "nav", type: "button", "data-v": id, style: "order:" + i, onclick: () => go(id) }, icon(id, 20), el("span", {}, v.title))]);
+  const navs = Object.entries(views).filter(([, v]) => isOwner() || !v.owner).map(([id, v], i) => [id, el("button", { class: "nav", type: "button", "data-v": id, style: "order:" + i, onclick: () => go(id) }, icon(v.icon || id, 20), el("span", {}, v.title))]);
   const pick = main => navs.filter(([id]) => PRIMARY.includes(id) === main).map(x => x[1]);
   const find = el("input", { type: "search", placeholder: findHint(), "aria-label": "Search every order by name, phone, order number, address or card message", id: "find",
     oninput: e => { const q = e.target.value.trim(); clearTimeout(find.t); if (q.length >= 3) find.t = setTimeout(() => searchAll(q), 300);
-      else if (!q && O.q && route.view === "orders") { O.q = ""; O.range = "30"; mounted = ""; show(); } },      // box emptied: back to the normal list      // results appear while typing, from the 3rd letter
+      else if (!q && O.q && route.view === "allorders") { O.q = ""; O.range = "30"; mounted = ""; show(); } },      // box emptied: back to the normal list      // results appear while typing, from the 3rd letter
     onkeydown: e => { if (e.key === "Enter" && e.target.value.trim()) { clearTimeout(find.t); searchAll(e.target.value.trim()); } } });
-  const searchAll = q => { O.q = q; O.range = "all"; mounted = ""; if (route.view === "orders" && !route.order && !route.customer) show(); else go("orders"); };
+  const searchAll = q => { O.q = q; O.range = "all"; mounted = ""; if (route.view === "allorders" && !route.order && !route.customer) show(); else go("allorders"); };
   viewBox = el("div", { class: "view" }); drawerBox = el("div");
   app.replaceChildren(
     el("nav", { class: "side", "aria-label": "Sections" }, el("div", { class: "brand", style: "order:-1" }, "Blooming Treasure", el("small", {}, "Bloom Desk")), pick(true),
@@ -470,13 +470,13 @@ const O = { q: "", channel: "", status: "", fulfil: "", range: "30", by: "due", 
 function orderQuery(extra) {
   const t = home.today, r = O.range, digits = O.q.replace(/\D/g, "");
   const from = r === "custom" ? O.from : r === "all" ? "" : r === "today" ? t : r === "next" ? t : addDays(t, -Number(r)), to = r === "custom" ? O.to : r === "next" ? addDays(t, 30) : r === "all" ? "" : r === "today" ? t : O.by === "due" ? addDays(t, 30) : t;
-  return { q: /^[\d\s().+-]{7,}$/.test(O.q) ? digits.slice(-10) : O.q, channel: O.channel, status: O.status, fulfil: O.fulfil, by: O.by, sort: O.by === "due" ? "upcoming" : "", from, to, ...extra };
+  return { q: /^[\d\s().+-]{7,}$/.test(O.q) ? digits.slice(-10) : O.q, channel: O.channel, status: O.status, fulfil: O.fulfil, by: O.by, from, to, ...extra };
 }
 async function loadOrders(more) {
-  O.loading = true; views.orders.update();
+  O.loading = true; views.allorders.update();
   try { const r = await call("dash_orders", { p_q: orderQuery({ limit: 60, offset: more ? O.rows.length : 0 }) }); O.rows = more ? O.rows.concat(r.rows) : r.rows; O.total = r.total; O.sum = r.sum; }
   catch (e) { toast(e.message, true); }
-  O.loading = false; if (route.view === "orders") views.orders.update();
+  O.loading = false; if (route.view === "allorders") views.allorders.update();
 }
 async function exportCsv() {
   const rows = []; let off = 0;
@@ -502,9 +502,14 @@ const prow = (cls, onclick, l1, r1, l2, r2, l3) => el(onclick ? "button" : "div"
 // Orders screen, "by delivery day": one heading per delivery day, the newest day at the top.
 const dayHead = (day, n) => (day ? (day === home.today ? "Today · " : day === addDays(home.today, 1) ? "Tomorrow · " : "") + new Date(day + "T12:00:00").toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" }) : "No delivery day") + ` · ${n} order${n === 1 ? "" : "s"}`;
 function byDay(rows) { const g = []; for (const o of rows) { const k = o.due_date || ""; if (!g.length || g[g.length - 1][0] !== k) g.push([k, []]); g[g.length - 1][1].push(o); } return g; }
+// Each day's bar gets the next of five soft colours (today's is always the green one), so a new day is easy to spot
+// while scrolling fast.
+const dayTint = (day, i) => "c" + (day === home.today ? 0 : 1 + i % 4);
 function orderTable(rows, withDay = true, grouped = false) {
-  if (PHONE.matches) return grouped ? el("div", {}, byDay(rows).map(([day, xs]) => [el("h3", { class: "dayh" }, dayHead(day, xs.length)), orderList(xs, false)])) : orderList(rows, withDay);
-  const head = (day, n) => el("tr", { class: "dayh" }, el("td", { colspan: 6 }, dayHead(day, n)));
+  const tints = {}; let n = 0;
+  if (grouped) for (const [day] of byDay(rows)) tints[day] = dayTint(day, day === home.today ? 0 : n++);
+  if (PHONE.matches) return grouped ? el("div", {}, byDay(rows).map(([day, xs]) => [el("h3", { class: "dayh " + tints[day] }, dayHead(day, xs.length)), orderList(xs, false)])) : orderList(rows, withDay);
+  const head = (day, n_) => el("tr", { class: "dayh " + tints[day] }, el("td", { colspan: 6 }, dayHead(day, n_)));
   const groups = grouped ? byDay(rows) : [["", rows]];
   return el("div", { class: "wrap" }, el("table", { class: "tbl" }, el("thead", {}, el("tr", {}, ["Due", "Order", "For", "Arrangement", "Status", "Total"].map((h, i) => el("th", { class: i === 5 ? "num" : "" }, h)))),
     el("tbody", {}, groups.map(([day, xs]) => [grouped && head(day, xs.length), xs.map(o => el("tr", { tabindex: 0, onclick: () => openOrder(o.id) },
@@ -515,13 +520,43 @@ function orderTable(rows, withDay = true, grouped = false) {
       el("td", {}, stPill(o), (o.problem || o.issue) && el("small", {}, o.problem === "delayed" ? "running late" : "could not deliver")),
       el("td", { class: "num" }, money(o.total))))]))));
 }
+// ---- Orders = what is still to come (owner 2026-11-30): today's delivery day, then tomorrow's and on. Nothing older:
+// past orders live in "All orders" (in More on phones), which is also where the search box at the top looks.
+const U = { channel: "", fulfil: "", all: [], total: 0, loading: false, sig: "" };
+async function loadUpcoming(more) {
+  U.loading = true; if (route.view === "orders" && (!U.all.length || more)) views.orders.update();      // the once-a-minute look redraws nothing unless something changed
+  try {
+    const r = await call("dash_orders", { p_q: { by: "due", sort: "upcoming", from: home.today, to: "", channel: U.channel, fulfil: U.fulfil, limit: 120, offset: more ? U.all.length : 0 } });
+    U.all = more ? U.all.concat(r.rows) : r.rows; U.total = r.total;
+  } catch (e) { toast(e.message, true); }
+  U.loading = false;
+  const sig = JSON.stringify(U.all.map(o => [o.id, o.status, o.problem, o.due_date, o.due_window, o.total]));
+  if (route.view === "orders" && (sig !== U.sig || more)) { U.sig = sig; views.orders.update(); } else U.sig = sig;
+}
+setInterval(() => { if (home && route.view === "orders" && !route.order && !route.customer && !U.loading && document.visibilityState === "visible") loadUpcoming(); }, 60000);      // new orders show up by themselves
 views.orders = { title: "Orders", mount(box) {
+  this.out = el("div", { class: "view", style: "padding:0" });
+  const re = () => { U.sig = ""; loadUpcoming(); };
+  box.append(el("div", { class: "headline" }, el("h1", {}, "Orders"), el("small", { class: "sub" }, "Today and what is coming up, by delivery day")),
+    el("div", { class: "ofilters open" },
+      select([["", "Every channel"], ...Object.entries(CH)], U.channel, v => { U.channel = v; re(); }, "Channel"),
+      select([["", "Delivery + pickup"], ["delivery", "Delivery"], ["pickup", "Pickup"]], U.fulfil, v => { U.fulfil = v; re(); }, "Type"),
+      B("Earlier orders", () => go("allorders"), "q", { title: "Every order, past ones too, with search and dates." })), this.out);
+  U.sig = ""; this.update(); loadUpcoming();
+}, update() {
+  if (!this.out) return;
+  const rows = U.all.filter(o => o.status !== "cancelled");      // a cancelled order is not "to come"
+  this.out.replaceChildren(el("div", { class: "sub" }, U.loading && !U.all.length ? "Loading…" : `${rows.length} order${rows.length === 1 ? "" : "s"} from today on`),
+    rows.length ? orderTable(rows, true, true) : !U.loading && el("div", { class: "card empty" }, "Nothing for today or the coming days with these filters."),
+    U.all.length < U.total && el("div", { class: "row" }, B(U.loading ? "Loading…" : "Show more", () => loadUpcoming(true), "q")));
+} };
+views.allorders = { title: "All orders", icon: "orders", mount(box) {
   const re = () => loadOrders(), q = el("input", { class: "in grow", type: "search", value: O.q, placeholder: "Name, phone, order number, address, card message…", "aria-label": "Search", oninput: e => { O.q = e.target.value.trim(); clearTimeout(this.t); this.t = setTimeout(re, 350); } });
   this.dates = el("span", { class: "row" });
   this.out = el("div", { class: "view", style: "padding:0" });
   const more = el("div", { class: "ofilters" });
   // phones: the search box at the top of the screen is the search; this one and the menus fold away behind "Filters"
-  box.append(el("div", { class: "headline" }, el("h1", {}, "Orders"), el("button", { class: "chip fbtn", type: "button", "aria-pressed": "false", onclick: e => { e.currentTarget.setAttribute("aria-pressed", String(more.classList.toggle("open"))); } }, "Filters")),
+  box.append(el("div", { class: "headline" }, el("h1", {}, "All orders"), el("button", { class: "chip fbtn", type: "button", "aria-pressed": "false", onclick: e => { e.currentTarget.setAttribute("aria-pressed", String(more.classList.toggle("open"))); } }, "Filters")),
     el("div", { class: "row obar" }, q), more, this.out);
   more.append(
     select([["", "Every channel"], ...Object.entries(CH)], O.channel, v => { O.channel = v; re(); }, "Channel"),
