@@ -110,8 +110,13 @@ async function act(o, action, arg = {}, quiet) {
   catch (e) { toast("Not saved: " + e.message, true); }
   finally { busy = false; show(); }
 }
+// Burq's courier fell through (the courier cancelled, Burq cancelled it, or it failed) on an order that is still
+// open: the order is the shop's again, so its own buttons, the driver picker and "Burq it" come back (2026-11-30).
+const BURQ_DEAD = ["provider_canceled", "burq_canceled", "customer_canceled", "failed", "returned"];
+const burqDead = o => !!(o && o.delivery && o.delivery.provider === "burq" && BURQ_DEAD.includes(o.delivery.status) && open_(o));
+const burqLive = o => !!(o && o.delivery && o.delivery.provider === "burq" && !burqDead(o));
 function nextStep(o) {
-  const pickup = o.fulfil === "pickup", burq = o.delivery && o.delivery.provider === "burq";
+  const pickup = o.fulfil === "pickup", burq = burqLive(o);
   if (o.problem || o.issue) return ["Sorted, clear it", "resolve"];
   if (o.status === "received") return ["Start making", "start"];
   if (o.status === "preparing") return [pickup ? "Ready for pickup" : "Ready", "ready"];
@@ -308,6 +313,7 @@ views.today = { title: "Today", mount(box) {
     home.pending_devices > 0 && A(`${home.pending_devices} device${home.pending_devices > 1 ? "s" : ""} waiting for your approval`, () => go("team")),
     ...trouble.map(o => A(`${label(o)}: ${o.problem === "delayed" ? "running late" : "could not be delivered"}`, () => openOrder(o.id), true)),
     ...home.orders.filter(o => o.wire && o.wire.unread > 0 && o.wire.last_in).map(o => A(`${label(o)}: the wire service answered: "${(o.wire.last_in.body || o.wire.last_in.title || "").slice(0, 90)}"`, () => openOrder(o.id), true)),
+    ...live.filter(burqDead).map(o => A(`${label(o)}: Burq's courier ${o.delivery.status === "provider_canceled" ? "cancelled" : "fell through"}. Open it to book another courier or give it to your driver`, () => openOrder(o.id), true)),
     ...home.orders.filter(lateFor).map(o => A(`${label(o)} will be late: promised by ${hourName(deadline(o))}, the driver should reach it about ${fmtTime(o.delivery.eta)}`, () => openOrder(o.id), true)),
     stuck.length > 0 && A(`It is past ${LATE_HOUR - 12}pm and ${stuck.length} of today's deliveries ${stuck.length === 1 ? "has" : "have"} not gone out: ` + stuck.slice(0, 5).map(o => who(o) || o.order).join(", ") + (stuck.length > 5 ? "…" : ""),
       () => { T.day = "today"; T.ful = "delivery"; show(); }, true),
@@ -924,7 +930,7 @@ function driverPick(o) {
   return el("select", { class: "in", "aria-label": "Driver for " + o.order, disabled: busy, onclick: e => e.stopPropagation(), onchange: e => e.target.value === "-" ? act(o, "unassign") : e.target.value && act(o, "assign", { driver_id: e.target.value }) },
     el("option", { value: "" }, d ? "Driver: " + d.driver : "Assign a driver"), home.drivers.map(x => el("option", { value: x.id }, x.name)), d && el("option", { value: "-" }, "No driver"));
 }
-const canPlan = o => o.fulfil === "delivery" && ["received", "preparing", "ready"].includes(o.status) && !(o.delivery && o.delivery.provider === "burq");
+const canPlan = o => o.fulfil === "delivery" && ["received", "preparing", "ready"].includes(o.status) && !burqLive(o);
 
 // ---- Routes (owner 2026-11-30): one shop driver, several stops, in driving order. The app proposes the order, staff
 // can move stops, and one button sends the whole route to the driver's page. Nothing reaches a customer here: each
@@ -1106,14 +1112,15 @@ views.deliveries = { title: "Deliveries", mount(box) {
       lateFor(o) ? el("span", { class: "tag b" }, lateFor(o)) : open_(o) && o.delivery && o.delivery.provider === "own" && o.delivery.eta && el("span", { class: "tag" }, "About " + fmtTime(o.delivery.eta)), el("span", { class: "when" }, [o.due_date !== day && open_(o) ? dayLabel(o.due_date) : "", o.due_window].filter(Boolean).join(" · "))),
     el("b", {}, who(o) || o.order), el("small", {}, o.recipient ? [o.recipient.address, o.city, o.zip].filter(Boolean).join(", ") : "No address on this order"),
     el("small", {}, [o.arrangement, o.order].filter(Boolean).join(" · ")),
+    burqDead(o) && el("span", { class: "tag b" }, "Courier cancelled"),
     o.delivery && o.delivery.provider === "burq" && el("small", {}, "Burq: " + (o.delivery.status || "").replace(/_/g, " ") + (o.delivery.eta && o.status === "out" ? " · arriving " + fmtTime(o.delivery.eta) : "")),
     isOwner() && o.courier_cost != null && el("small", {}, "Burq charged " + money(o.courier_cost / 100)),
     canPlan(o) && el("div", { class: "acts" }, driverPick(o), burqLine(o, true)));
   const group = (title, list) => list.length ? el("section", { class: "col" }, el("h2", {}, title, el("span", {}, list.length)), list.map(row)) : null;
-  const live = xs.filter(open_), none = live.filter(o => !o.delivery);
+  const live = xs.filter(open_), none = live.filter(o => !o.delivery || burqDead(o));
   const mine = id => live.filter(o => o.delivery && o.delivery.provider === "own" && o.delivery.driver_id === id).sort((a, b) => (a.delivery.stop || 999) - (b.delivery.stop || 999));
   const cand = live.filter(canPlan);
-  this.out.replaceChildren(...[(cand.length || D.plan.driver) && routePlanner(cand), group("Needs a driver or a courier", none), ...home.drivers.map(d => group(d.name, mine(d.id))), group("Burq couriers", live.filter(o => o.delivery && o.delivery.provider === "burq")),
+  this.out.replaceChildren(...[(cand.length || D.plan.driver) && routePlanner(cand), group("Needs a driver or a courier", none), ...home.drivers.map(d => group(d.name, mine(d.id))), group("Burq couriers", live.filter(burqLive)),
     group("Delivered", xs.filter(o => o.status === "delivered")), !xs.length && el("div", { class: "card empty" }, "No deliveries for this day yet.")].filter(Boolean));
   // Website orders come with map coordinates (Shopify finds them); Hana stops get theirs in loop/sync.py (add_map_points).
   // A route being planned is drawn as a line from the shop through its stops, and its stops carry their number.
@@ -1166,14 +1173,33 @@ async function loadWire(id) {
     if (route.order === id) drawer();
   } catch (e) { wire.data = { error: e.message, msgs: [], jobs: [], defaults: {} }; if (route.order === id) drawer(); }
 }
-function wirePick(kind, o) {
+function wirePick(kind, o, amount, text) {
   const d = (wire.data && wire.data.defaults) || {};
-  wire.kind = kind; wire.amount = "";
+  wire.kind = kind; wire.amount = amount > 0 ? String(amount) : "";
   if (kind === "dlcf") {      // delivered when, and left with whom (the driver's own choice at the door)
     const ev = (o.events || []).slice().reverse().find(e => /delivery\.completed/.test(e.type || "") && e.note), left = ev && /Left with: ([^(]+)/.exec(ev.note);
     wire.text = `Delivered ${fmtStamp(o.delivered_at)}.` + (left ? ` Left with: ${left[1].trim().toLowerCase()}.` : "") + " Thank you.";
-  } else wire.text = d[kind] || (kind === "request" ? "Thank You For Your Order. But We Are Unable To Fill This Order At This Price. Can You Please Provide $0.00 Additional Funds? Thank You" : "");
+  } else wire.text = text || d[kind] || (kind === "request" ? "Thank You For Your Order. But We Are Unable To Fill This Order At This Price. Can You Please Provide $0.00 Additional Funds? Thank You" : "");
+  if (kind === "request" && amount > 0) wire.text = wire.text.replace(/\$\s*[\d.,]*\d/, "$" + Number(amount).toFixed(2));
   drawer();
+}
+// Owner only: is this wire order worth filling at this price? The order's value, what the shop keeps after the wire
+// service's split, and the shop's OWN delivery price for that distance against the delivery money that was sent.
+function wireCheck(o, d) {
+  if (d.keep_pct == null) return null;
+  const m = (o.detail && o.detail.money) || {}, flowers = Number(m.product) || 0, dlv = Number(m.delivery) || 0, value = flowers + dlv || Number(o.total) || 0;
+  if (!(value > 0)) return null;
+  const at = stopAt(o), miles = at ? milesBetween(SHOP_AT, at) : null, band = miles != null && Array.isArray(d.fees) ? d.fees.find(f => miles <= Number(f[0])) : null;
+  const fee = band ? Number(band[1]) : null, more = fee != null ? Math.max(0, Math.ceil(fee - dlv)) : 0;
+  const pct = wire.keepEdit ? el("span", { class: "acts" }, el("input", { class: "in", id: "wire-keep", type: "number", min: "40", max: "100", step: "0.5", value: d.keep_pct, style: "max-width:90px", "aria-label": "Percent of a wire order the shop keeps" }),
+      el("button", { class: "btn s p", type: "button", onclick: async () => { try { const r = await call("dash_wire_keep", { p_pct: Number(document.getElementById("wire-keep").value) }); d.keep_pct = r.keep_pct; wire.keepEdit = false; drawer(); } catch (e) { toast(e.message, true); } } }, "Save"))
+    : el("button", { class: "lnk", type: "button", onclick: () => { wire.keepEdit = true; drawer(); } }, "change the " + d.keep_pct + "%");
+  return el("div", { class: "wcheck" }, el("b", {}, "Price check"),
+    el("span", {}, `Order value ${money(value)}` + (flowers && dlv ? ` (flowers ${money(flowers)} + delivery ${money(dlv)})` : "") + `. After the wire service's share you keep about ${money(value * d.keep_pct / 100)} (${d.keep_pct}%). `, pct),
+    miles == null ? el("span", {}, "No map point for this address yet, so the distance cannot be checked.")
+      : el("span", {}, `${miles.toFixed(1)} miles from the shop. ` + (fee == null ? "That is past your delivery price list." : `Your own delivery price for that is ${money(fee)}; this order came with ${money(dlv)} for delivery.`)
+          + (more > 0 ? ` That is ${money(more)} short.` : fee != null ? " The delivery money covers it." : "")),
+    more > 0 && open_(o) && el("div", { class: "acts" }, el("button", { class: "btn s p", type: "button", disabled: wire.busy, onclick: () => wirePick("request", o, more) }, `Ask for ${money(more)} more`)));
 }
 async function wireSend(o) {
   const kind = wire.kind, text = wire.text.trim(), amount = kind === "request" ? Number(wire.amount) : null;
@@ -1208,9 +1234,12 @@ function wireBox(o) {
       oninput: e => { wire.amount = e.target.value; const n = Number(wire.amount); if (n > 0) { wire.text = wire.text.replace(/\$\s*[\d.,]*\d/, "$" + n.toFixed(2)); const ta = document.getElementById("wire-text"); if (ta) ta.value = wire.text; } } })),
     el("textarea", { class: "in", id: "wire-text", rows: 4, maxlength: 600, "aria-label": "Message to the wire service", oninput: e => { wire.text = e.target.value; } }, wire.text),
     el("div", { class: "acts" }, B2(d.mode === "live" ? "Send to the wire service" : "Try it (test mode)", () => wireSend(o), "p"), B2("Cancel", () => { wire.kind = null; drawer(); }))];
-  return sec("Wire service", state && el("small", { class: "rt-late" }, state),
+  const hm = d.hana_mark, gotIn = d.msgs.some(m => m.dir === "in");
+  return sec("Wire service", state && el("small", { class: "rt-late" }, state), isOwner() && !wire.kind && wireCheck(o, d),
+    hm && el("small", { class: hm.state === "failed" || hm.state === "missing" ? "rt-late" : "sub" }, (hm.state === "done" ? "Marked delivered in Hana ✓ " : hm.state === "already" ? "Hana already had it as delivered. " : "Not marked delivered in Hana yet: ") + (hm.note || "") + " · " + fmtStamp(hm.at)),
     msgs.length ? el("div", { class: "wms" }, msgs) : el("small", { class: "sub" }, "No messages with the wire service on this order yet."), jobs,
-    compose || el("div", { class: "acts" }, open_(o) && WIRE_KINDS.map(([k, t]) => B2(t, () => wirePick(k, o))),
+    compose || el("div", { class: "acts" }, open_(o) && gotIn && B2("Accept", () => wirePick("ans", o, 0, "Thank You. We Accept This Order At The New Price And Will Fill It."), "p"),
+      open_(o) && WIRE_KINDS.map(([k, t]) => B2(t, () => wirePick(k, o))),
       o.status === "delivered" && B2("Send delivery confirmation", () => wirePick("dlcf", o))));
 }
 function drawer() {
@@ -1260,6 +1289,10 @@ function drawDrawer() {
     try { o.media_list = await rpc("dash_media_delete", { p_id: f.id }); blobUrls.delete(f.path); drawer(); refresh().then(show).catch(() => {}); toast(what === "video" ? "Video deleted" : "Photo deleted"); return true; }
     catch (e) { toast(e.message, true); return false; }
   };
+  const showMedia = async (f, on) => {       // staff decide what the customer sees, whatever the automatic check said
+    try { o.media_list = await rpc("dash_media_show", { p_id: f.id, p_show: on }); drawer(); toast(on ? "The customer can see this photo now" : "Hidden from the customer"); return true; }
+    catch (e) { toast(e.message, true); return false; }
+  };
   const upload = kind => { pick.onchange = async () => { const files = [...pick.files]; pick.value = "";
     for (const [i, f] of files.entries()) { try { await uploadMedia(o.id, f, kind, "", p => drawer.bar.replaceChildren(el("small", {}, `Sending ${i + 1} of ${files.length}…`), el("div", { class: "bar2" }, el("i", { style: `width:${Math.round(p * 100)}%` })))); }
       catch (e) { toast(`${f.name}: ${e.message}`, true); } }
@@ -1306,6 +1339,9 @@ function drawDrawer() {
           safeUrl(d.tracking_url) && ["Burq tracking", el("a", { class: "btn s q", href: d.tracking_url, target: "_blank", rel: "noopener noreferrer" }, "Open")],
           ...(isOwner() && o.courier_cost != null ? [["Burq charged the shop", money(o.courier_cost / 100)], ["Customer paid for delivery", Number(m.delivery) ? money(m.delivery) : "nothing"],
             ["Difference", (Number(m.delivery || 0) * 100 >= o.courier_cost ? "+" : "-") + money(Math.abs(Number(m.delivery || 0) - o.courier_cost / 100))]] : [])]),
+        burqDead(o) && el("small", { class: "rt-late" }, d.status === "provider_canceled" ? "Burq's courier cancelled. Burq sometimes finds another by itself; if this stays, book another courier or give it to your own driver below."
+          : "Burq's courier fell through (" + (d.status || "").replace(/_/g, " ") + "). Book another courier or give it to your own driver below."),
+        burqDead(o) && o.status === "out" && el("small", { class: "sub" }, "The order is marked on its way. If the flowers are back at the shop, tap \"Could not deliver\" and then \"Sorted, clear it\" to send it out again."),
         canPlan(o) && el("div", { class: "acts" }, driverPick(o)), canPlan(o) && burqLine(o), mapNode,
         o.deliveries.filter(y => safeUrl(y.proof_url)).map(y => el("a", { class: "btn s q", href: y.proof_url, target: "_blank", rel: "noopener noreferrer" }, "Burq's delivery photo"))),
       ), el("div", { class: "pcol" },
@@ -1317,7 +1353,7 @@ function drawDrawer() {
         x.banner.style && el("small", { class: "sub" }, x.banner.style),
         el("div", { class: "acts" }, ON_SHOP_PC && B([icon("ribbon", 15), " Print it in Ribbon Studio"], () => openStudio("ribbon", o.order), "s", { title: "Opens this order's banner in Ribbon Studio with the wording filled in. Check it, then print." }),
           el("small", { class: "sub" }, x.banner.printed ? "Printed " + fmtStamp(x.banner.printed) : "Not printed yet"))),
-      sec("Photos and videos", o.media_list.length || courierPics.length ? el("div", { class: "tiles" }, o.media_list.map(f => mediaTile(f, delMedia)), courierPics.map(courierTile)) : el("small", { class: "sub" }, "Nothing added yet."), drawer.bar,
+      sec("Photos and videos", o.media_list.length || courierPics.length ? el("div", { class: "tiles" }, o.media_list.map(f => mediaTile(f, delMedia, showMedia)), courierPics.map(courierTile)) : el("small", { class: "sub" }, "Nothing added yet."), drawer.bar,
         el("div", { class: "acts" }, B([icon("camera", 15), " Arrangement photo"], () => upload("bloom"), "s", { title: "The buyer sees this on the tracking page, and it marks the order ready." }),
           B("Delivery proof", () => upload("proof"), "s q"), B("Other", () => upload("other"), "s q")),
         el("small", { class: "sub" }, "Added the wrong one? Tap it, then Delete. Photos are otherwise kept for good. Videos are compressed by the shop PC and also saved in its Blooming Treasure Orders folder.")),
@@ -1614,10 +1650,22 @@ views.team = { title: "Team", owner: true, mount(box) {
   box.append(el("div", { class: "row" }, el("h1", { class: "grow", style: "font-family:var(--display);font-weight:500;font-size:1.55rem;color:var(--green)" }, "Team and devices"), B("Add a person", addPerson, "p")),
     el("p", { class: "sub" }, "Each person signs in once on their phone with an access code you make here. Remove a device or switch a person off and it stops working at once."), this.out);
   call("dash_team").then(t => { team = t; this.update(); }).catch(e => toast(e.message, true));
+  call("dash_alerts").then(a => { this.alerts = a; this.update(); }).catch(() => {});
+}, alertCard() {
+  // Text alerts to MY OWN phone, from the shop's text number. Each owner sets his own; nothing here texts a customer.
+  const a = this.alerts;
+  if (!a) return null;
+  const kinds = [["wire_answer", "The wire service writes about an order"], ["new_wire", "A new wire order comes in"], ["new_web", "A new website order comes in"],
+    ["failed", "A delivery could not be made"], ["burq_cancel", "Burq's courier cancels"]];
+  const set = async (k, on) => { try { this.alerts = await call("dash_alerts", { p_set: { ...a.alerts, [k]: on } }); toast(on ? "Alert on" : "Alert off"); } catch (e) { toast(e.message, true); } this.update(); };
+  return el("div", { class: "card" }, el("b", { style: "font-size:1.05rem" }, "Text alerts to my phone"),
+    el("small", { class: "sub" }, a.phone ? `Sent to your mobile ending ${a.ends}, from the shop's text number, 7am to 9pm. About a cent each.` : "There is no mobile number on file for you, so alerts cannot be sent. Ask Claude to add it."),
+    kinds.map(([k, label_]) => el("label", { class: "tick", style: "display:flex;gap:8px;align-items:center;padding:5px 0" },
+      el("input", { type: "checkbox", checked: !!a.alerts[k], disabled: !a.phone, onchange: e => set(k, e.target.checked) }), label_)));
 }, update() {
   if (!team) return this.out.replaceChildren(el("div", { class: "center" }, "Loading…"));
   const roleName = { owner: "Owner", florist: "Staff", driver: "Driver" };
-  this.out.replaceChildren(...team.map(p => el("div", { class: "card" + (p.active ? "" : " off") },
+  this.out.replaceChildren(...[this.alertCard()].filter(Boolean), ...team.map(p => el("div", { class: "card" + (p.active ? "" : " off") },
     el("div", { class: "row" }, el("b", { class: "grow", style: "font-size:1.05rem" }, p.name), el("span", { class: "tag" + (p.role === "owner" ? " w" : "") }, roleName[p.role]), !p.active && el("span", { class: "tag b" }, "Switched off")),
     el("small", { class: "sub" }, "Last active " + ago(p.last_seen) + (p.today ? ` · ${p.today} deliveries today` : "") + (p.pos ? ` · last seen on the road ${ago(p.pos.at)}` : "")),
     p.devices.length ? p.devices.map(d => el("div", { class: "row dev", style: "border-top:1px solid var(--line);padding-top:7px" },
