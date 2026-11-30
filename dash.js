@@ -1158,6 +1158,14 @@ const regApi = async (path, body) => { const r = await fetch(path, body ? { meth
 const regAsk = (action, items, expect) => REG_FAR ? call("dash_register", { p_action: action, p_items: items, p_expect: expect || "" }) : regApi("/api/register", { action, expect, items });
 const regStatus = id => REG_FAR ? call("dash_register_status", { p_id: id }) : regApi("/api/register/status?id=" + id);
 const regPresets = async () => { if (!REG_FAR) return regApi("/api/register/presets"); const r = await call("dash_register_presets"); RG.up = r.up !== false; return r; };
+// The one-tap buttons are shown in groups (owner's price board, 2026-11-30). A button's group is its item code, which is
+// also the code typed into Hana; a button with any other code goes under "Other".
+const RG_GROUPS = [["FSC", "Mixed arrangements (Florist Choice)"], ["ROSE", "Ramos rose bouquets"], ["STEM", "Single stems"], ["ADDON", "Add-ons"]];
+function regGroups(list) {
+  const known = RG_GROUPS.map(([code, title]) => [title, list.filter(p => p.code === code)]).filter(g => g[1].length);
+  const rest = list.filter(p => !RG_GROUPS.some(g => g[0] === p.code));
+  return rest.length ? [...known, [known.length ? "Other" : "", rest]] : known;
+}
 function regAdd(code, name, price) {
   price = Math.round(Number(price) * 100) / 100;
   if (!name || !(price > 0)) return toast("That item needs a name and a price", true);
@@ -1203,18 +1211,22 @@ views.register = { title: "Register", icon: "register", mount(box) {
   regAdd("ITEM", this.cn.value.trim(), this.cp.value); if (this.cn.value.trim() && Number(this.cp.value) > 0) { this.cn.value = ""; this.cp.value = ""; this.cn.focus(); }
 }, editor() {
   const rows = RG.edit, inp = (r, k, more) => el("input", { class: "in" + (k === "name" ? " grow" : ""), value: r[k], ...more, oninput: e => { r[k] = e.target.value; } });
-  return el("div", { class: "rge" }, el("b", {}, "One-tap buttons"), rows.map((r, i) => el("div", { class: "row" }, inp(r, "name", { type: "text", maxlength: 120, placeholder: "Name on the button", "aria-label": "Button name" }),
+  const grp = r => { const s = el("select", { class: "in", "aria-label": "Group", style: "max-width:150px", onchange: e => { r.code = e.target.value; } },
+    [...RG_GROUPS, ["ITEM", "Other"]].map(([code, title]) => el("option", { value: code }, title.replace(/ \(.*/, ""))));
+    s.value = RG_GROUPS.some(g => g[0] === r.code) ? r.code : "ITEM"; return s; };
+  return el("div", { class: "rge" }, el("b", {}, "One-tap buttons"), rows.map((r, i) => el("div", { class: "row" }, grp(r), inp(r, "name", { type: "text", maxlength: 120, placeholder: "Name on the button", "aria-label": "Button name" }),
       inp(r, "price", { type: "number", min: "0", step: "0.01", placeholder: "$", style: "max-width:110px", "aria-label": "Price" }), B("Remove", () => { rows.splice(i, 1); this.update(); }, "s q"))),
     el("div", { class: "acts" }, B("Add a button", () => { rows.push({ code: "ITEM", name: "", price: "" }); this.update(); }, "s"),
-      B("Save", async () => { try { const r = await regApi("/api/register/presets", { items: rows.filter(x => String(x.name).trim()).map(x => ({ code: /florist/i.test(x.name) ? "FSC" : x.code || "ITEM", name: String(x.name).trim(), qty: 1, price: Number(x.price) })) });
+      B("Save", async () => { try { const r = await regApi("/api/register/presets", { items: rows.filter(x => String(x.name).trim()).map(x => ({ code: x.code || "ITEM", name: String(x.name).trim(), qty: 1, price: Number(x.price) })) });
           if (!r.ok) throw new Error(r.why); RG.presets = r.items; RG.edit = null; toast("Buttons saved"); } catch (e) { toast(e.message || "Not saved", true); } this.update(); }, "s p"),
       B("Cancel", () => { RG.edit = null; this.update(); }, "s q")));
 }, update() {
   if (!this.left) return;
   const s = RG.said, sub = regSub(), tax = Math.round(sub * 6) / 100;
   this.left.replaceChildren(
-    RG.edit ? this.editor() : [el("div", { class: "rgp" }, (RG.presets || []).map(p => el("button", { class: "rgb", type: "button", onclick: () => regAdd(p.code, p.name, p.price) }, el("b", {}, p.name), el("span", {}, money(p.price)))),
-        !RG.presets && el("small", { class: "sub" }, "Loading the buttons…")),
+    RG.edit ? this.editor() : [regGroups(RG.presets || []).map(([title, list]) => [title && el("b", { class: "rgg" }, title),
+        el("div", { class: "rgp" }, list.map(p => el("button", { class: "rgb", type: "button", onclick: () => regAdd(p.code, p.name, p.price) }, el("b", {}, p.name), el("span", {}, money(p.price)))))]),
+        !RG.presets && el("small", { class: "sub" }, "Loading the buttons…"),
       isOwner() && !REG_FAR && el("button", { class: "lnk", type: "button", onclick: () => { RG.edit = (RG.presets || []).map(p => ({ ...p })); this.update(); } }, "Change these buttons"),
       REG_FAR && el("small", { class: "sub" }, `The one-tap buttons are changed on ${REG_PC}.`)],
     el("div", { class: "rgs" }, this.find,
