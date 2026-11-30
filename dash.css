@@ -491,3 +491,7 @@ svg .hit:hover,svg .hit:focus-visible{fill:rgba(13,27,20,.05)}
 .rt-b{flex:none;min-width:36px;justify-content:center;padding-left:8px;padding-right:8px}
 .rt-h{margin:8px 0 0;font-size:.8rem;text-transform:uppercase;letter-spacing:.06em;color:var(--mute)}
 @media (max-width:860px),(pointer:coarse){.rt-b{min-width:44px;min-height:44px}.rt-row{gap:6px}}
+.rt-grip{flex:none;width:22px;text-align:center;font-size:1.15rem;line-height:1;color:var(--mute);cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;padding:8px 0}
+.rt-row.drag{background:var(--ivory);box-shadow:0 4px 14px rgba(13,27,20,.16);border-radius:8px;position:relative;z-index:1}
+.rt-row.drag .rt-grip{cursor:grabbing}
+@media (max-width:860px),(pointer:coarse){.rt-grip{width:34px;padding:12px 0;font-size:1.3rem}}

@@ -989,19 +989,37 @@ function routePlanner(cand) {
   const stops = p.ids.map(id => byId.get(id)), rest = cand.filter(o => !p.ids.includes(o.id));
   const move = (i, by) => { const j = i + by; if (j < 0 || j >= p.ids.length) return; [p.ids[i], p.ids[j]] = [p.ids[j], p.ids[i]]; show(); };
   const ib = (label, title, fn, off) => el("button", { class: "btn s q rt-b", type: "button", title, "aria-label": title, disabled: busy || off, onclick: e => { e.stopPropagation(); fn(); } }, label);
-  const line = (o, i) => el("div", { class: "rt-row" }, i == null ? null : el("span", { class: "rt-n" }, String(i + 1)),
+  const line = (o, i) => el("div", { class: "rt-row" + (i == null ? "" : " stop"), "data-id": o.id },
+    i == null ? null : el("span", { class: "rt-grip", title: "Drag to move this stop", "aria-hidden": "true" }, "⠿"), i == null ? null : el("span", { class: "rt-n" }, String(i + 1)),
     el("div", { class: "grow", role: "button", tabindex: 0, onclick: () => openOrder(o.id) }, el("b", {}, who(o) || o.order),
       el("small", {}, [o.recipient ? [o.recipient.address, o.city].filter(Boolean).join(", ") : "No address", !stopAt(o) && "not on the map"].filter(Boolean).join(" · ")),
       el("small", {}, [o.status === "ready" ? "Ready" : o.status === "preparing" ? "Being made" : "Not started", o.due_window, i == null && o.delivery && o.delivery.driver ? "with " + o.delivery.driver : ""].filter(Boolean).join(" · "))),
     WINDOW_TAG[windowRank(o)] && el("span", { class: "tag w" }, WINDOW_TAG[windowRank(o)]),
     i == null ? ib("+ Add", "Add " + (who(o) || o.order) + " to the route", () => { p.ids.push(o.id); show(); })
       : [ib("↑", "Move up", () => move(i, -1), i === 0), ib("↓", "Move down", () => move(i, 1), i === stops.length - 1), ib("✕", "Take off the route", () => { p.ids.splice(i, 1); show(); })]);
+  // Drag a stop by its handle (mouse or finger): the rows move as you drag, the new order is kept when you let go.
+  const list = el("div", { class: "rt-stops" }, stops.map(line));
+  list.addEventListener("pointerdown", e => {
+    const grip = e.target.closest(".rt-grip"), row = grip && grip.closest(".rt-row");
+    if (!row || busy) return;
+    e.preventDefault(); try { grip.setPointerCapture(e.pointerId); } catch (x) {} row.classList.add("drag");
+    const rows = () => [...list.querySelectorAll(".rt-row.stop")];
+    const drag = ev => {
+      const over = rows().find(r => r !== row && ev.clientY < r.getBoundingClientRect().top + r.offsetHeight / 2);
+      if (over) { if (over.previousElementSibling !== row) list.insertBefore(row, over); } else list.append(row);
+      rows().forEach((r, k) => { r.querySelector(".rt-n").textContent = String(k + 1); });
+    };
+    const drop = () => { grip.removeEventListener("pointermove", drag); grip.removeEventListener("pointerup", drop); grip.removeEventListener("pointercancel", drop);
+      p.ids = rows().map(r => r.dataset.id); show(); };
+    grip.addEventListener("pointermove", drag); grip.addEventListener("pointerup", drop); grip.addEventListener("pointercancel", drop);
+  });
   const same = stops.length && stops.every((o, i) => o.delivery && o.delivery.driver_id === drv.id && o.delivery.stop === i + 1)
     && !cand.some(o => !p.ids.includes(o.id) && o.delivery && o.delivery.driver_id === drv.id && o.delivery.stop);
   const first = drv.name.split(" ")[0], miles = routeMiles(stops);
   return el("section", { class: "card plan" }, el("h2", {}, "Plan a route"), el("div", { class: "acts" }, pick,
-      stops.length > 2 && el("button", { class: "btn s q", type: "button", disabled: busy, title: "Put the stops back in the order the app suggests", onclick: () => { p.ids = bestRoute(stops).map(o => o.id); show(); } }, "Best order")),
-    stops.length ? stops.map(line) : el("p", { class: "sub" }, "No stops on this route yet. Add some from the list below."),
+      stops.length > 2 && el("button", { class: "btn s q", type: "button", disabled: busy, title: "Put the stops back in the order the app suggests", onclick: () => { p.ids = bestRoute(stops).map(o => o.id); show(); } }, "Best order"),
+      stops.length > 1 && el("button", { class: "btn s q", type: "button", disabled: busy, title: "Drive the same stops the other way round", onclick: () => { p.ids.reverse(); show(); } }, "Reverse")),
+    stops.length ? list : el("p", { class: "sub" }, "No stops on this route yet. Add some from the list below."),
     stops.length ? el("div", { class: "acts" },
       el("button", { class: "btn p", type: "button", disabled: busy || same, onclick: dispatchRoute }, same ? `${first} has this route` : stops.some(o => o.delivery && o.delivery.driver_id === drv.id && o.delivery.stop) ? `Update ${first}'s route` : `Send route to ${first}`),
       el("small", { class: "sub" }, `${stops.length} stop${stops.length === 1 ? "" : "s"}` + (miles ? ` · about ${miles < 10 ? miles.toFixed(1) : Math.round(miles)} miles in a straight line` : ""))) : null,
