@@ -548,6 +548,10 @@ h3.dayh{margin:14px 0 6px;border-radius:8px;border:1px solid var(--line)}
 .rgz{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--ivory)}
 .rge{display:flex;flex-direction:column;gap:8px}
 .rgt{font-size:1.05rem}
+.rgc{display:flex;flex-direction:column;gap:8px}
+.rgc:has(> .row){padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--ivory)}
+.rgc .row{display:flex;gap:8px;align-items:center}.rgc .row .in{min-width:0}.rgc > .in{width:100%}
+.rgc label{display:flex;gap:8px;align-items:flex-start;font-size:.9rem;cursor:pointer}.rgc label input{margin-top:3px;accent-color:var(--green)}
 .rgls{display:flex;flex-direction:column}
 .rgline{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--line)}
 .rgline i{font-style:normal;font-weight:650;min-width:78px;text-align:right}

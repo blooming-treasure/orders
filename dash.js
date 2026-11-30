@@ -1174,8 +1174,55 @@ function regAdd(code, name, price) {
   RG.said = null; views.register.update();
 }
 const regSub = () => RG.lines.reduce((a, l) => a + l.price * l.qty, 0);
+// ---- The sale's customer (optional; owner 2026-11-30). An existing customer is suggested while the name is typed (from
+// 3 letters, or 4 digits of a mobile); a new one needs a name, and a mobile or email if the shop is to reach them later.
+// It is saved only once the sale is on Hana (paid through Pay, or put on the register): dash_register_customer, which
+// ties the walk-in sale that arrives from Hana to this person. Offers = a yes the customer gave out loud: recorded, never
+// assumed, and nothing is sent because of it.
+const regTel = v => { const d = String(v || "").replace(/\D/g, "").replace(/^1(?=\d{10}$)/, ""); return d.length === 10 ? `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}` : String(v || ""); };
+const regDigits = v => String(v || "").replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
+const regCustNew = () => ({ id: null, name: "", phone: "", email: "", had: {}, hits: [], sms: false, mail: false, orders: null, last: null, known: {} });
+let regFindT = 0, regFindN = 0;
+function regCustType(v) {
+  const c = RG.cust; if (!c) return;
+  if (c.id) { Object.assign(c, regCustNew(), { name: v }); views.register.cph.value = ""; views.register.cem.value = ""; }      // typing over a picked person = someone else
+  c.name = v; clearTimeout(regFindT); const q = v.trim(), n = ++regFindN;
+  if (q.length < 3) c.hits = [];
+  else regFindT = setTimeout(async () => { try { const hits = await call("dash_customer_find", { p_q: q }); if (n === regFindN && RG.cust && !RG.cust.id) { RG.cust.hits = hits || []; views.register.drawCust(); } } catch (e) { /* suggestions are a help, not a need */ } }, 220);
+  views.register.drawCust();
+}
+function regCustPick(h) {
+  const v = views.register;
+  RG.cust = { ...regCustNew(), id: h.id, name: h.name || "", phone: h.phone || "", email: h.email || "", had: { phone: !!h.phone, email: !!h.email }, orders: h.orders, last: h.last, known: { sms: h.offers_sms, mail: h.offers_email } };
+  v.cq.value = h.name || ""; v.cph.value = h.phone ? regTel(h.phone) : ""; v.cem.value = h.email || ""; v.drawCust();
+}
+function regCustBad() {        // a sentence when the customer box cannot be saved as it stands, else ""
+  const c = RG.cust; if (!c) return "";
+  const name = (c.name || "").trim(), d = regDigits(c.phone), mail = (c.email || "").trim();
+  if (!c.id && !name && !d && !mail) return "";                                  // opened and left empty: no customer
+  if (!c.id && name.replace(/[^a-z]/gi, "").length < 2) return "Type the customer's name (or remove the customer).";
+  if (d && d.length !== 10) return "The customer's mobile needs 10 digits (or clear it).";
+  if (mail && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail)) return "The customer's email does not look right (or clear it).";
+  return "";
+}
+async function regCustSave(total, invoice) {
+  const c = RG.cust; RG.custSaid = null;
+  if (!c || (!c.id && !(c.name || "").trim())) return;
+  try {
+    const r = await call("dash_register_customer", { p_sale: { customer: c.id || "", name: (c.name || "").trim(), phone: c.had.phone ? "" : regDigits(c.phone), email: c.had.email ? "" : (c.email || "").trim(),
+      invoice: invoice || "", total: total || "", offers_sms: !!c.sms && regDigits(c.phone).length === 10, offers_email: !!c.mail && !!(c.email || "").trim() } });
+    RG.custSaid = { ok: true, name: r.name || c.name, fresh: r.new, tied: r.attached };
+    const v = views.register; RG.cust = null; v.cq.value = ""; v.cph.value = ""; v.cem.value = "";
+  } catch (e) { RG.custSaid = { ok: false, why: e.message || "The customer was not saved." }; }
+}
+function keepFocus(box, fn) {      // a redraw that moves the box being typed in must not take the cursor out of it
+  const a = document.activeElement, k = a && box && box.contains(a) ? a : null; let p = null; try { p = k && k.selectionStart; } catch (e) { /* number / email boxes */ }
+  fn();
+  if (k && document.contains(k) && document.activeElement !== k) { k.focus(); try { if (p != null) k.setSelectionRange(p, p); } catch (e) { /* same */ } }
+}
 async function regSend(action) {
   if (RG.busy) return;
+  if (action === "pay" || action === "fill") { const bad = regCustBad(); if (bad) return toast(bad, true); }
   // "pay" = our Pay button: the sale goes on Hana's register (unless this very sale was just sent there) and Hana's own
   // Pay + Process Payment are clicked for you, which wakes the card reader. It waits up to 4 minutes for the card.
   const onHana = action === "pay" && RG.said && RG.said.ok && RG.said.action === "fill" && RG.said.total ? RG.said.total : "";
@@ -1191,8 +1238,8 @@ async function regSend(action) {
       : "No answer from the Hana register window yet. Look at it before doing anything else: the card may or may not have been charged.") : "The Hana register window did not answer. Look at it: it may be loading or asking you to sign in.");
     if (got.down) RG.up = false;
     RG.said = { ...got, action };
-    if (action === "fill" && got.ok) RG.sent = RG.lines.map(l => ({ ...l }));
-    if (action === "pay" && got.paid) { RG.paid = { amount: got.amount, lines: RG.lines.length, at: Date.now() }; RG.lines = []; }
+    if (action === "fill" && got.ok) { RG.sent = RG.lines.map(l => ({ ...l })); await regCustSave(got.total, ""); }      // finished in Hana by hand: tied by amount and time
+    if (action === "pay" && got.paid) { RG.paid = { amount: got.amount, lines: RG.lines.length, at: Date.now() }; RG.lines = []; await regCustSave(got.amount || got.total, got.invoice); }
   } catch (e) { RG.said = { ok: false, why: e.message, action }; }
   RG.busy = false; views.register.update();
 }
@@ -1203,6 +1250,12 @@ views.register = { title: "Register", icon: "register", mount(box) {
   this.cn = el("input", { class: "in grow", type: "text", maxlength: 120, placeholder: "Something else (name)", "aria-label": "Item name" });
   this.cp = el("input", { class: "in", type: "number", min: "0", step: "0.01", inputmode: "decimal", placeholder: "$", style: "max-width:110px", "aria-label": "Item price",
     onkeydown: e => { if (e.key === "Enter") this.custom(); } });
+  // the customer box's own fields are made once, so a redraw never wipes what is being typed
+  this.cq = el("input", { class: "in", type: "text", maxlength: 80, autocomplete: "off", placeholder: "Customer's name (or their mobile, to look them up)", "aria-label": "Customer's name", oninput: e => regCustType(e.target.value) });
+  this.cph = el("input", { class: "in", type: "tel", inputmode: "tel", maxlength: 20, autocomplete: "off", placeholder: "Mobile", "aria-label": "Customer's mobile", oninput: e => { if (RG.cust) { RG.cust.phone = e.target.value; this.drawCust(); } } });
+  this.cem = el("input", { class: "in grow", type: "text", inputmode: "email", maxlength: 120, autocomplete: "off", placeholder: "Email (optional)", "aria-label": "Customer's email", oninput: e => { if (RG.cust) { RG.cust.email = e.target.value; this.drawCust(); } } });
+  this.custBox = el("div", { class: "rgc" });
+  if (RG.cust) { this.cq.value = RG.cust.name || ""; this.cph.value = RG.cust.phone ? regTel(RG.cust.phone) : ""; this.cem.value = RG.cust.email || ""; }
   box.append(el("div", { class: "headline" }, el("h1", {}, "Register"), el("small", { class: "sub" }, REG_FAR ? "Walk-in sales: build it here, the card reader takes the card through Hana" : "Walk-in sales: build it here, the card is taken on Hana's register")), el("div", { class: "rg" }, this.left, this.right));
   catLoad().then(() => { if (route.view === "register") this.update(); });
   if (!RG.presets || REG_FAR) regPresets().then(r => { RG.presets = r.items || []; if (route.view === "register") this.update(); }).catch(() => { RG.presets = RG.presets || []; this.update(); });
@@ -1220,9 +1273,31 @@ views.register = { title: "Register", icon: "register", mount(box) {
       B("Save", async () => { try { const r = await regApi("/api/register/presets", { items: rows.filter(x => String(x.name).trim()).map(x => ({ code: x.code || "ITEM", name: String(x.name).trim(), qty: 1, price: Number(x.price) })) });
           if (!r.ok) throw new Error(r.why); RG.presets = r.items; RG.edit = null; toast("Buttons saved"); } catch (e) { toast(e.message || "Not saved", true); } this.update(); }, "s p"),
       B("Cancel", () => { RG.edit = null; this.update(); }, "s q")));
+}, drawCust() {
+  const c = RG.cust;
+  keepFocus(this.custBox, () => {
+    if (!c) return this.custBox.replaceChildren(el("button", { class: "lnk", type: "button", onclick: () => { RG.cust = regCustNew(); RG.custSaid = null; this.cq.value = ""; this.cph.value = ""; this.cem.value = ""; this.update(); this.cq.focus(); } }, "+ Add a customer (optional)"));
+    const d = regDigits(c.phone), hasTel = d.length === 10, hasMail = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test((c.email || "").trim());
+    this.cph.readOnly = !!(c.id && c.had.phone); this.cem.readOnly = !!(c.id && c.had.email);
+    const tick = (key, on, text) => el("label", {}, el("input", { type: "checkbox", checked: on ? "" : null, onchange: e => { c[key] = e.target.checked; } }), el("span", {}, text));
+    this.custBox.replaceChildren(
+      el("div", { class: "row" }, el("b", { class: "grow" }, "Customer"), el("button", { class: "lnk", type: "button", onclick: () => { RG.cust = null; this.drawCust(); } }, "Remove")),
+      this.cq,
+      c.id ? el("small", { class: "sub" }, `Already a customer${c.orders ? `: ${c.orders} order${c.orders === 1 ? "" : "s"}` + (c.last ? `, last ${fmtDate(c.last)}` : "") : ""}. Type over the name to choose someone else.`)
+        : c.hits.length ? el("div", { class: "rgs" }, c.hits.map(h => el("button", { class: "rgh", type: "button", onclick: () => regCustPick(h) }, el("span", {}, h.name || "(no name)"),
+            el("i", {}, [h.phone ? regTel(h.phone) : h.email || "", h.orders ? `${h.orders} order${h.orders === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ")))))
+        : (c.name || "").trim().length >= 3 ? el("small", { class: "sub" }, "Nobody by that name yet: this will be a new customer.") : null,
+      el("div", { class: "row" }, this.cph, this.cem),
+      hasTel && (c.known.sms ? el("small", { class: "sub" }, "Already said yes to offers by text ✓") : tick("sms", c.sms, "Said yes to offers by text. Ask: “Can we text you our offers now and then?”")),
+      hasMail && (c.known.mail ? el("small", { class: "sub" }, "Already said yes to offers by email ✓") : tick("mail", c.mail, "Said yes to offers by email")),
+      !c.id && !hasTel && !hasMail && el("small", { class: "sub" }, "Add a mobile or an email if you want to be able to reach them later."));
+  });
 }, update() {
   if (!this.left) return;
+  keepFocus(this.left.parentNode, () => this.redraw());
+}, redraw() {
   const s = RG.said, sub = regSub(), tax = Math.round(sub * 6) / 100;
+  this.drawCust();
   this.left.replaceChildren(
     RG.edit ? this.editor() : [regGroups(RG.presets || []).map(([title, list]) => [title && el("b", { class: "rgg" }, title),
         el("div", { class: "rgp" }, list.map(p => el("button", { class: "rgb", type: "button", onclick: () => regAdd(p.code, p.name, p.price) }, el("b", {}, p.name), el("span", {}, money(p.price)))))]),
@@ -1245,10 +1320,13 @@ views.register = { title: "Register", icon: "register", mount(box) {
       : el("div", { class: "empty" }, "Tap a button or find an arrangement to start a sale."),
     RG.lines.length ? el("dl", { class: "kv rgtot" }, el("dt", {}, "Subtotal"), el("dd", {}, money(sub)), el("dt", {}, "Maryland tax (6%, Hana works out the exact figure)"), el("dd", {}, money(tax)),
       el("dt", {}, el("b", {}, "Total")), el("dd", {}, el("b", {}, money(sub + tax)))) : null,
+    (RG.lines.length || RG.cust) ? this.custBox : null,
     el("div", { class: "acts" }, el("button", { class: "btn p rggo", type: "button", disabled: RG.busy || !RG.lines.length, onclick: () => regSend("pay"),
         title: "Puts the sale on Hana's register and sends the amount to the card reader, as if you pressed Pay in Hana." }, RG.busy ? "Working…" : `Pay ${money(sub + tax)} on the card reader`),
       !REG_FAR && B("Only put it on Hana's register", () => regSend("fill"), "q", { disabled: RG.busy || !RG.lines.length, title: "For cash, a split payment or anything else you finish in Hana yourself." }),
-      B("Clear this sale", () => { RG.lines = []; RG.said = null; this.update(); }, "q", { disabled: RG.busy || !RG.lines.length })),
+      B("Clear this sale", () => { RG.lines = []; RG.said = null; RG.cust = null; RG.custSaid = null; this.update(); }, "q", { disabled: RG.busy || !(RG.lines.length || RG.cust) })),
+    RG.custSaid && !RG.busy && (RG.custSaid.ok ? el("small", { class: "sub" }, `${RG.custSaid.fresh ? "New customer saved" : "Saved to the customer's history"}: ${RG.custSaid.name || "customer"}.` + (RG.custSaid.tied ? "" : " The sale joins their history when it arrives from Hana, in a few minutes."))
+      : el("div", { class: "rgbad" }, el("b", {}, "The customer was not saved"), el("span", {}, RG.custSaid.why + " The sale itself is not affected."))),
     REG_FAR && (RG.up ? el("small", { class: "sub" }, `Card sales only from this computer: Pay sends the sale to ${REG_PC}, which puts it on Hana and wakes the card reader. For cash, ring it up in Hana.`)
       : el("div", { class: "rgbad" }, el("b", {}, `${REG_PC[0].toUpperCase() + REG_PC.slice(1)} is not answering`), el("span", {}, "It must be switched on and signed in to Windows. Until then, ring walk-in sales up in Hana."),
           el("div", { class: "acts" }, B("Check again", () => regPresets().then(() => this.update()).catch(() => {}), "q")))),
