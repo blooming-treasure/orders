@@ -480,3 +480,14 @@ svg .hit:hover,svg .hit:focus-visible{fill:rgba(13,27,20,.05)}
   .nitem>.btn{width:44px;height:44px}.nform .acts .btn.p{flex:1 1 100%}.nform .acts .btn.q{flex:1 1 100%;border-color:transparent;min-height:40px}}
 /* the top bar on narrow phones: the search box keeps a usable width; a long status pill drops to its own line */
 @media (max-width:860px){.top{flex-wrap:wrap}.top .find{flex:1 1 150px;min-width:150px}}
+
+/* ---- Deliveries > Plan a route (2026-11-30): numbered stops with move / remove buttons ---- */
+.plan{display:flex;flex-direction:column;gap:8px}
+.plan h2{margin:0}
+.rt-row{display:flex;align-items:center;gap:9px;padding:8px 0;border-top:1px solid var(--line);min-width:0}
+.rt-row .grow{display:flex;flex-direction:column;gap:1px;min-width:0;cursor:pointer}
+.rt-row .grow small{color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rt-n{flex:none;width:26px;height:26px;border-radius:50%;background:var(--green);color:#fff;font-weight:700;font-size:.84rem;display:flex;align-items:center;justify-content:center}
+.rt-b{flex:none;min-width:36px;justify-content:center;padding-left:8px;padding-right:8px}
+.rt-h{margin:8px 0 0;font-size:.8rem;text-transform:uppercase;letter-spacing:.06em;color:var(--mute)}
+@media (max-width:860px),(pointer:coarse){.rt-b{min-width:44px;min-height:44px}.rt-row{gap:6px}}

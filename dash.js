@@ -866,7 +866,7 @@ done() {
 } };
 
 // ------------------------------------------------------------------------------------------ Deliveries + live map
-const D = { day: "today" };
+const D = { day: "today", plan: { driver: "", ids: null } };
 let mapLib, mapStyle;
 // The map look (2026-11-27, owner: "more modern"): OpenFreeMap's light "positron" style, re-tinted to the app's
 // colours: pale ground, white roads with a fine edge, soft green parks, soft blue water, dark crisp labels.
@@ -922,27 +922,121 @@ function driverPick(o) {
     el("option", { value: "" }, d ? "Driver: " + d.driver : "Assign a driver"), home.drivers.map(x => el("option", { value: x.id }, x.name)), d && el("option", { value: "-" }, "No driver"));
 }
 const canPlan = o => o.fulfil === "delivery" && ["received", "preparing", "ready"].includes(o.status) && !(o.delivery && o.delivery.provider === "burq");
+
+// ---- Routes (owner 2026-11-30): one shop driver, several stops, in driving order. The app proposes the order, staff
+// can move stops, and one button sends the whole route to the driver's page. Nothing reaches a customer here: each
+// buyer hears "on its way" when the driver starts THEIR stop.
+// The order: stops with a morning / "before" time first, "after 3" last, and every "any time" stop slipped in where it
+// adds the fewest miles. Miles are straight lines from the map points (free and instant; roads are longer).
+const SHOP_AT = { lat: SHOP[1], lng: SHOP[0] };
+const stopAt = o => o.recipient && o.recipient.lat ? { lat: +o.recipient.lat, lng: +o.recipient.lng } : null;
+function milesBetween(a, b) {
+  const R = 3958.8, r = x => x * Math.PI / 180, dLat = r(b.lat - a.lat), dLng = r(b.lng - a.lng);
+  return 2 * R * Math.asin(Math.sqrt(Math.sin(dLat / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(dLng / 2) ** 2));
+}
+function windowRank(o) {      // 0 = morning / before noon, 1 = before 1-5pm, 2 = any time, 3 = after 3 / evening
+  const w = (o.due_window || "").toLowerCase();
+  if (/after\s*[3-9]|evening/.test(w)) return 3;
+  if (/before\s*(12|noon|9|10|11)|morning/.test(w)) return 0;
+  if (/before\s*[1-5]\b/.test(w)) return 1;
+  return 2;
+}
+function bestRoute(list) {
+  const gap = (a, b) => a && b ? milesBetween(a, b) : 4;      // a stop with no map point counts as 4 miles from anything
+  const chain = (from, xs) => {                                // nearest next stop, again and again
+    const out = []; xs = xs.slice(); let cur = from;
+    while (xs.length) { let k = 0; xs.forEach((x, i) => { if (gap(cur, stopAt(x)) < gap(cur, stopAt(xs[k]))) k = i; }); const x = xs.splice(k, 1)[0]; out.push(x); cur = stopAt(x) || cur; }
+    return out;
+  };
+  const by = r => list.filter(o => windowRank(o) === r), tail = xs => xs.length && stopAt(xs[xs.length - 1]) || SHOP_AT;
+  let route = chain(SHOP_AT, by(0));
+  route = route.concat(chain(tail(route), by(1)));
+  for (const s of chain(SHOP_AT, by(2))) {
+    let best = route.length, cost = Infinity;
+    for (let i = 0; i <= route.length; i++) {
+      const p = i ? stopAt(route[i - 1]) : SHOP_AT, n = route[i] ? stopAt(route[i]) : null, c = gap(p, stopAt(s)) + (route[i] ? gap(stopAt(s), n) - gap(p, n) : 0);
+      if (c < cost) { cost = c; best = i; }
+    }
+    route.splice(best, 0, s);
+  }
+  return route.concat(chain(tail(route), by(3)));
+}
+const routeMiles = xs => { let cur = SHOP_AT, m = 0; for (const o of xs) { const a = stopAt(o); if (a) { m += milesBetween(cur, a); cur = a; } } return m; };
+const WINDOW_TAG = ["Morning", "Timed", "", "After 3"];
+async function dispatchRoute() {
+  const p = D.plan;
+  if (busy || !p.driver || !p.ids || !p.ids.length) return;
+  busy = true; show();
+  try {
+    const r = await call("dash_dispatch", { p_driver: p.driver, p_orders: p.ids });
+    await refresh(); p.ids = null;      // shown again from what the database now holds
+    toast(`Route sent to ${r.driver}: ${r.stops} stop${r.stops === 1 ? "" : "s"}`);
+  } catch (e) { toast("Not sent: " + e.message, true); }
+  finally { busy = false; show(); }
+}
+// The "Plan a route" card. `cand` = today's (or tomorrow's) open deliveries that are not with Burq.
+function routePlanner(cand) {
+  const p = D.plan, byId = new Map(cand.map(o => [o.id, o])), drv = home.drivers.find(d => d.id === p.driver);
+  const pick = el("select", { class: "in", "aria-label": "Driver for this route", disabled: busy, onchange: e => { p.driver = e.target.value; p.ids = null; show(); } },
+    el("option", { value: "" }, "Choose a driver"), home.drivers.map(d => el("option", { value: d.id, selected: d.id === p.driver }, d.name)));
+  if (!drv) return el("section", { class: "card plan" }, el("h2", {}, "Plan a route"), el("div", { class: "acts" }, pick),
+    el("p", { class: "sub" }, cand.length ? `${cand.length} deliver${cand.length === 1 ? "y" : "ies"} could go on a route. Pick who is driving and the app puts the stops in order.` : "Nothing is waiting for a driver."));
+  if (!p.ids) {      // start from the route this driver already has, else propose one from everything not with another driver
+    const sent = cand.filter(o => o.delivery && o.delivery.driver_id === drv.id && o.delivery.stop).sort((a, b) => a.delivery.stop - b.delivery.stop);
+    p.ids = (sent.length ? sent : bestRoute(cand.filter(o => !o.delivery || o.delivery.driver_id === drv.id))).map(o => o.id);
+  }
+  p.ids = p.ids.filter(id => byId.has(id));      // delivered, cancelled or given to Burq meanwhile
+  const stops = p.ids.map(id => byId.get(id)), rest = cand.filter(o => !p.ids.includes(o.id));
+  const move = (i, by) => { const j = i + by; if (j < 0 || j >= p.ids.length) return; [p.ids[i], p.ids[j]] = [p.ids[j], p.ids[i]]; show(); };
+  const ib = (label, title, fn, off) => el("button", { class: "btn s q rt-b", type: "button", title, "aria-label": title, disabled: busy || off, onclick: e => { e.stopPropagation(); fn(); } }, label);
+  const line = (o, i) => el("div", { class: "rt-row" }, i == null ? null : el("span", { class: "rt-n" }, String(i + 1)),
+    el("div", { class: "grow", role: "button", tabindex: 0, onclick: () => openOrder(o.id) }, el("b", {}, who(o) || o.order),
+      el("small", {}, [o.recipient ? [o.recipient.address, o.city].filter(Boolean).join(", ") : "No address", !stopAt(o) && "not on the map"].filter(Boolean).join(" · ")),
+      el("small", {}, [o.status === "ready" ? "Ready" : o.status === "preparing" ? "Being made" : "Not started", o.due_window, i == null && o.delivery && o.delivery.driver ? "with " + o.delivery.driver : ""].filter(Boolean).join(" · "))),
+    WINDOW_TAG[windowRank(o)] && el("span", { class: "tag w" }, WINDOW_TAG[windowRank(o)]),
+    i == null ? ib("+ Add", "Add " + (who(o) || o.order) + " to the route", () => { p.ids.push(o.id); show(); })
+      : [ib("↑", "Move up", () => move(i, -1), i === 0), ib("↓", "Move down", () => move(i, 1), i === stops.length - 1), ib("✕", "Take off the route", () => { p.ids.splice(i, 1); show(); })]);
+  const same = stops.length && stops.every((o, i) => o.delivery && o.delivery.driver_id === drv.id && o.delivery.stop === i + 1)
+    && !cand.some(o => !p.ids.includes(o.id) && o.delivery && o.delivery.driver_id === drv.id && o.delivery.stop);
+  const first = drv.name.split(" ")[0], miles = routeMiles(stops);
+  return el("section", { class: "card plan" }, el("h2", {}, "Plan a route"), el("div", { class: "acts" }, pick,
+      stops.length > 2 && el("button", { class: "btn s q", type: "button", disabled: busy, title: "Put the stops back in the order the app suggests", onclick: () => { p.ids = bestRoute(stops).map(o => o.id); show(); } }, "Best order")),
+    stops.length ? stops.map(line) : el("p", { class: "sub" }, "No stops on this route yet. Add some from the list below."),
+    stops.length ? el("div", { class: "acts" },
+      el("button", { class: "btn p", type: "button", disabled: busy || same, onclick: dispatchRoute }, same ? `${first} has this route` : stops.some(o => o.delivery && o.delivery.driver_id === drv.id && o.delivery.stop) ? `Update ${first}'s route` : `Send route to ${first}`),
+      el("small", { class: "sub" }, `${stops.length} stop${stops.length === 1 ? "" : "s"}` + (miles ? ` · about ${miles < 10 ? miles.toFixed(1) : Math.round(miles)} miles in a straight line` : ""))) : null,
+    stops.length ? el("small", { class: "sub" }, `${first} sees these stops in this order on the driver page. Each customer is told "on its way" when ${first} starts their stop.`) : null,
+    rest.length ? [el("h3", { class: "rt-h" }, "Not on this route"), rest.map(o => line(o, null))] : null);
+}
 views.deliveries = { title: "Deliveries", mount(box) {
   this.ctl = el("div", { class: "row" }); this.map = el("div", { class: "map" }); this.out = el("div", { class: "view", style: "padding:0" });
   box.append(el("h1", {}, "Deliveries"), this.ctl, el("div", { class: "grid2" }, this.out, el("div", { class: "card" }, el("h2", {}, "Where everyone is right now"), this.map,
     el("p", { class: "sub" }, "Green = a shop driver (while the driver page is open on a delivery). Blue = a Burq courier with the flowers. White = a stop still to do."))));
 }, update() {
   const t = home.today, day = D.day === "today" ? t : addDays(t, 1);
+  if (D.plan.day !== D.day) { D.plan.day = D.day; D.plan.ids = null; }      // another day = another route
   const xs = home.orders.filter(o => o.fulfil === "delivery" && o.status !== "cancelled" && (D.day === "today" ? (o.status === "delivered" || !o.due_date || o.due_date <= t) : o.due_date === day));
   this.ctl.replaceChildren(chipRow([["today", "Today"], ["tomorrow", "Tomorrow"]], () => D.day, v => D.day = v), el("span", { class: "sub" }, `${xs.filter(open_).length} to go, ${xs.filter(o => o.status === "delivered").length} delivered`));
   const row = o => el("div", { class: "tk", role: "button", tabindex: 0, onclick: () => openOrder(o.id) },
-    el("div", { class: "tags" }, chTag(o), stPill(o), (o.problem || o.issue) && el("span", { class: "tag b" }, o.problem === "delayed" ? "Running late" : "Could not deliver"), el("span", { class: "when" }, [o.due_date !== day && open_(o) ? dayLabel(o.due_date) : "", o.due_window].filter(Boolean).join(" · "))),
+    el("div", { class: "tags" }, chTag(o), stPill(o), open_(o) && o.delivery && o.delivery.provider === "own" && o.delivery.stop && el("span", { class: "tag" }, "Stop " + o.delivery.stop),
+      (o.problem || o.issue) && el("span", { class: "tag b" }, o.problem === "delayed" ? "Running late" : "Could not deliver"), el("span", { class: "when" }, [o.due_date !== day && open_(o) ? dayLabel(o.due_date) : "", o.due_window].filter(Boolean).join(" · "))),
     el("b", {}, who(o) || o.order), el("small", {}, o.recipient ? [o.recipient.address, o.city, o.zip].filter(Boolean).join(", ") : "No address on this order"),
     el("small", {}, [o.arrangement, o.order].filter(Boolean).join(" · ")),
     o.delivery && o.delivery.provider === "burq" && el("small", {}, "Burq: " + (o.delivery.status || "").replace(/_/g, " ") + (o.delivery.eta && o.status === "out" ? " · arriving " + fmtTime(o.delivery.eta) : "")),
     isOwner() && o.courier_cost != null && el("small", {}, "Burq charged " + money(o.courier_cost / 100)),
     canPlan(o) && el("div", { class: "acts" }, driverPick(o), burqLine(o, true)));
   const group = (title, list) => list.length ? el("section", { class: "col" }, el("h2", {}, title, el("span", {}, list.length)), list.map(row)) : null;
-  const live = xs.filter(open_), none = live.filter(o => !o.delivery), mine = id => live.filter(o => o.delivery && o.delivery.provider === "own" && o.delivery.driver_id === id);
-  this.out.replaceChildren(...[group("Needs a driver or a courier", none), ...home.drivers.map(d => group(d.name, mine(d.id))), group("Burq couriers", live.filter(o => o.delivery && o.delivery.provider === "burq")),
+  const live = xs.filter(open_), none = live.filter(o => !o.delivery);
+  const mine = id => live.filter(o => o.delivery && o.delivery.provider === "own" && o.delivery.driver_id === id).sort((a, b) => (a.delivery.stop || 999) - (b.delivery.stop || 999));
+  const cand = live.filter(canPlan);
+  this.out.replaceChildren(...[(cand.length || D.plan.driver) && routePlanner(cand), group("Needs a driver or a courier", none), ...home.drivers.map(d => group(d.name, mine(d.id))), group("Burq couriers", live.filter(o => o.delivery && o.delivery.provider === "burq")),
     group("Delivered", xs.filter(o => o.status === "delivered")), !xs.length && el("div", { class: "card empty" }, "No deliveries for this day yet.")].filter(Boolean));
   // Website orders come with map coordinates (Shopify finds them); Hana stops get theirs in loop/sync.py (add_map_points).
-  drawMap(this.map, [...livePoints(), ...live.filter(o => o.recipient && o.recipient.lat).map(o => ({ lat: o.recipient.lat, lng: o.recipient.lng, label: (who(o) || o.order).split(" ")[0], cls: "stop" }))]);
+  // A route being planned is drawn as a line from the shop through its stops, and its stops carry their number.
+  const planned = D.plan.driver && D.plan.ids ? D.plan.ids : [], n = id => planned.indexOf(id) + 1;
+  const path = planned.map(id => live.find(o => o.id === id)).filter(o => o && stopAt(o)).map(o => [stopAt(o).lat, stopAt(o).lng]);
+  drawMap(this.map, [...livePoints(), ...live.filter(o => o.recipient && o.recipient.lat).map(o => ({ lat: o.recipient.lat, lng: o.recipient.lng, label: (n(o.id) ? n(o.id) + " · " : "") + (who(o) || o.order).split(" ")[0], cls: "stop" }))],
+    path.length ? [[SHOP_AT.lat, SHOP_AT.lng], ...path] : null);
 } };
 
 // "Burq it": ask the shop PC for Burq's price, show it, book on one confirm. Nothing is booked without that confirm.
