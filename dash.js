@@ -242,13 +242,15 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 // ------------------------------------------------------------------------------------------ cards
 function card(o, slim) {
   const d = o.delivery, step = nextStep(o), bad = o.problem || o.issue || notOut(o);
-  if (slim) return el("div", { class: "tk slim", role: "button", tabindex: 0, onclick: () => openOrder(o.id) }, chTag(o), el("b", {}, o.arrangement || "Order"), el("small", {}, [who(o) || o.buyer, o.fulfil === "pickup" && "pickup"].filter(Boolean).join(" · ")));
+  if (slim) return el("div", { class: "tk slim", role: "button", tabindex: 0, onclick: () => openOrder(o.id) }, chTag(o), el("b", {}, el("span", { class: "nm" }, who(o) || o.buyer || "No name")), el("small", {}, [o.arrangement, o.fulfil === "pickup" && "pickup"].filter(Boolean).join(" · ")));
   return el("div", { class: "tk" + (bad ? " bad" : ""), role: "button", tabindex: 0, onclick: () => openOrder(o.id) },
     el("div", { class: "tags" }, chTag(o), o.fulfil === "pickup" && el("span", { class: "tag pk" }, "Pickup"), o.tone === "quiet" && el("span", { class: "tag q" }, "Sympathy"), o.banner && el("span", { class: "tag bn" }, "Banner"),
       (o.problem || o.issue) && el("span", { class: "tag b" }, o.problem === "delayed" ? "Running late" : "Could not deliver"), notOut(o) && el("span", { class: "tag b" }, "Not out yet"), o.due_date && o.due_date < home.today && open_(o) && el("span", { class: "tag w" }, "Overdue"),
       el("span", { class: "when" }, [(T.day === "today" && o.due_date === home.today) || isDate(T.day) ? "" : dayLabel(o.due_date), o.due_window].filter(Boolean).join(" · "))),
-    el("b", {}, o.arrangement || "Order"),
-    el("small", {}, [who(o) && "For " + who(o), [o.city, o.zip].filter(Boolean).join(" ")].filter(Boolean).join(" · ")),
+    // owner 2026-11-30: the person first, highlighted; what they are getting under it
+    el("b", {}, el("span", { class: "nm" }, who(o) || o.buyer || "No name")),
+    el("small", {}, [o.arrangement || "Order", [o.city, o.zip].filter(Boolean).join(" ")].filter(Boolean).join(" · ")),
+    o.chat && o.chat.drv > 0 && el("small", {}, el("span", { class: "tag b" }, "Driver wrote")),
     el("small", {}, [PHONE.matches ? shortNo(o) : o.order, o.buyer && !(PHONE.matches && o.channel === "wire") && "from " + o.buyer, cardNote(o), bannerNote(o), o.media ? o.media + " file" + (o.media > 1 ? "s" : "") : ""].filter(Boolean).join(" · ")),
     d && el("small", {}, d.provider === "burq" ? "Burq courier" + (d.driver ? ": " + d.driver.split(" ")[0] : "") + (d.eta && o.status === "out" ? " · arriving " + fmtTime(d.eta) : "") : "Driver: " + d.driver),
     o.burq && o.burq.state === "quoted" && el("small", {}, el("span", { class: "tag w" }, "Burq price waiting for your OK")),
@@ -313,6 +315,7 @@ views.today = { title: "Today", mount(box) {
     home.pending_devices > 0 && A(`${home.pending_devices} device${home.pending_devices > 1 ? "s" : ""} waiting for your approval`, () => go("team")),
     ...trouble.map(o => A(`${label(o)}: ${o.problem === "delayed" ? "running late" : "could not be delivered"}`, () => openOrder(o.id), true)),
     ...home.orders.filter(o => o.wire && o.wire.unread > 0 && o.wire.last_in).map(o => A(`${label(o)}: the wire service answered: "${(o.wire.last_in.body || o.wire.last_in.title || "").slice(0, 90)}"`, () => openOrder(o.id), true)),
+    ...home.orders.filter(o => o.chat && o.chat.drv > 0).map(o => A(`${(o.delivery && o.delivery.provider === "own" && o.delivery.driver || "The driver").split(" ")[0]} wrote about ${label(o)}: "${(o.chat.last || "").slice(0, 90)}"`, () => openOrder(o.id), true)),
     ...live.filter(burqDead).map(o => A(`${label(o)}: Burq's courier ${o.delivery.status === "provider_canceled" ? "cancelled" : "fell through"}. Open it to book another courier or give it to your driver`, () => openOrder(o.id), true)),
     ...home.orders.filter(lateFor).map(o => A(`${label(o)} will be late: promised by ${hourName(deadline(o))}, the driver should reach it about ${fmtTime(o.delivery.eta)}`, () => openOrder(o.id), true)),
     stuck.length > 0 && A(`It is past ${LATE_HOUR - 12}pm and ${stuck.length} of today's deliveries ${stuck.length === 1 ? "has" : "have"} not gone out: ` + stuck.slice(0, 5).map(o => who(o) || o.order).join(", ") + (stuck.length > 5 ? "…" : ""),
@@ -496,16 +499,21 @@ function orderList(rows, withDay) {       // phones
 // One phone row: a bold first line with something at its right end, a quieter second line, an optional third.
 const prow = (cls, onclick, l1, r1, l2, r2, l3) => el(onclick ? "button" : "div", { class: "orow " + cls, type: onclick && "button", onclick },
   el("span", { class: "l1" }, el("b", {}, l1), el("i", {}, r1)), el("span", { class: "l2" }, el("span", {}, l2), el("i", {}, r2)), l3 && el("span", { class: "l3t" }, l3));
-function orderTable(rows, withDay = true) {
-  if (PHONE.matches) return orderList(rows, withDay);
+// Orders screen, "by delivery day": one heading per delivery day, the newest day at the top.
+const dayHead = (day, n) => (day ? (day === home.today ? "Today · " : day === addDays(home.today, 1) ? "Tomorrow · " : "") + new Date(day + "T12:00:00").toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" }) : "No delivery day") + ` · ${n} order${n === 1 ? "" : "s"}`;
+function byDay(rows) { const g = []; for (const o of rows) { const k = o.due_date || ""; if (!g.length || g[g.length - 1][0] !== k) g.push([k, []]); g[g.length - 1][1].push(o); } return g; }
+function orderTable(rows, withDay = true, grouped = false) {
+  if (PHONE.matches) return grouped ? el("div", {}, byDay(rows).map(([day, xs]) => [el("h3", { class: "dayh" }, dayHead(day, xs.length)), orderList(xs, false)])) : orderList(rows, withDay);
+  const head = (day, n) => el("tr", { class: "dayh" }, el("td", { colspan: 6 }, dayHead(day, n)));
+  const groups = grouped ? byDay(rows) : [["", rows]];
   return el("div", { class: "wrap" }, el("table", { class: "tbl" }, el("thead", {}, el("tr", {}, ["Due", "Order", "For", "Arrangement", "Status", "Total"].map((h, i) => el("th", { class: i === 5 ? "num" : "" }, h)))),
-    el("tbody", {}, rows.map(o => el("tr", { tabindex: 0, onclick: () => openOrder(o.id) },
-      el("td", {}, withDay ? dayLabel(o.due_date) : "", el("small", {}, o.due_window || "")),
+    el("tbody", {}, groups.map(([day, xs]) => [grouped && head(day, xs.length), xs.map(o => el("tr", { tabindex: 0, onclick: () => openOrder(o.id) },
+      el("td", {}, withDay && !grouped ? dayLabel(o.due_date) : "", el("small", {}, o.due_window || "")),
       el("td", {}, el("div", { class: "tags" }, chTag(o), o.fulfil === "pickup" && el("span", { class: "tag pk" }, "Pickup")), el("small", {}, o.order)),
       el("td", {}, who(o) || "—", el("small", {}, [[o.city, o.zip].filter(Boolean).join(" "), o.buyer && "from " + o.buyer].filter(Boolean).join(" · "))),
       el("td", {}, o.arrangement || "—", el("small", {}, [o.card && "card message", o.media ? o.media + " file" + (o.media > 1 ? "s" : "") : ""].filter(Boolean).join(" · "))),
       el("td", {}, stPill(o), (o.problem || o.issue) && el("small", {}, o.problem === "delayed" ? "running late" : "could not deliver")),
-      el("td", { class: "num" }, money(o.total)))))));
+      el("td", { class: "num" }, money(o.total))))]))));
 }
 views.orders = { title: "Orders", mount(box) {
   const re = () => loadOrders(), q = el("input", { class: "in grow", type: "search", value: O.q, placeholder: "Name, phone, order number, address, card message…", "aria-label": "Search", oninput: e => { O.q = e.target.value.trim(); clearTimeout(this.t); this.t = setTimeout(re, 350); } });
@@ -529,7 +537,7 @@ views.orders = { title: "Orders", mount(box) {
 }, update() {
   if (!this.out) return;
   this.out.replaceChildren(el("div", { class: "sub" }, O.loading && !O.rows.length ? "Searching…" : `${O.total} order${O.total === 1 ? "" : "s"}` + (isOwner() ? ` · ${money(O.sum)} (cancelled left out)` : "")),
-    O.rows.length ? orderTable(O.rows) : !O.loading && el("div", { class: "card empty" }, "No orders match. Try a wider date range or fewer filters."),
+    O.rows.length ? orderTable(O.rows, true, O.by === "due") : !O.loading && el("div", { class: "card empty" }, "No orders match. Try a wider date range or fewer filters."),
     O.rows.length < O.total && el("div", { class: "row" }, B(O.loading ? "Loading…" : "Show more", () => loadOrders(true), "q")));
 } };
 
@@ -1214,6 +1222,32 @@ async function wireSend(o) {
   catch (e) { toast("Not sent: " + e.message, true); }
   finally { wire.busy = false; drawer(); }
 }
+// ---- The driver's chat about ONE order (2026-11-30): what the driver writes in BT Driver for a stop lands here, in
+// that order; the shop's answer shows in his app and also goes to his phone as a text from the shop's number.
+const dchat = { id: "", sig: "", data: null, text: "", busy: false }, courier = { id: "", sig: "", pts: null };
+async function loadDchat(o, body) {
+  dchat.id = o.id; dchat.sig = o.id + "|" + (o.chat ? o.chat.n + "/" + o.chat.drv : "0");
+  try { const r = await call("dash_order_chat", body ? { p_order: o.id, p_body: body } : { p_order: o.id }); if (dchat.id !== o.id) return r; dchat.data = r; if (route.order === o.id) drawer(); if (o.chat && o.chat.drv) refresh().catch(() => {}); return r; }
+  catch (e) { if (body) throw e; dchat.data = { msgs: [], error: e.message }; if (route.order === o.id) drawer(); }
+}
+function driverChatBox(o) {
+  const own = o.delivery && o.delivery.provider === "own", has = o.chat && o.chat.n > 0;
+  if (!own && !has) return null;
+  if (dchat.id !== o.id) { dchat.data = null; dchat.text = ""; }
+  if (dchat.id !== o.id || dchat.sig !== o.id + "|" + (o.chat ? o.chat.n + "/" + o.chat.drv : "0")) loadDchat(o);
+  const d = dchat.data, who_ = ((d && d.driver) || (own && o.delivery.driver) || "the driver").split(" ")[0];      // the SHOP driver, also when a courier was booked later
+  const send = async () => { const v = dchat.inp.value.trim(); if (!v || dchat.busy) return; dchat.busy = true; drawer();
+    try { const r = await loadDchat(o, v); dchat.inp.value = ""; toast(r && r.texted ? `Sent. ${who_} also gets it as a text.` : "Sent"); await refresh(); } catch (e) { toast("Not sent: " + e.message, true); } finally { dchat.busy = false; drawer(); } };
+  // the typing box is kept between redraws (the popup redraws itself when the feed changes): typing is never lost
+  if (!dchat.inp || dchat.inpFor !== o.id) { dchat.inpFor = o.id; dchat.inp = el("input", { class: "in grow", type: "text", maxlength: 600, placeholder: "Write to the driver…", "aria-label": "Message to the driver about this order",
+    onkeydown: e => { if (e.key === "Enter") { e.preventDefault(); dchat.send && dchat.send(); } } }); }
+  dchat.send = send;
+  return el("section", { class: "sec" }, el("h3", {}, "Chat with " + who_ + " about this order"),
+    !d ? el("small", { class: "sub" }, "Reading…") : d.error ? el("small", { class: "rt-late" }, d.error)
+      : d.msgs.length ? el("div", { class: "wms" }, d.msgs.map(m => el("div", { class: "wm " + (m.from === "driver" ? "in" : "out") }, el("b", {}, m.name + (m.from === "driver" ? " (driver)" : "")), el("span", {}, m.body), el("small", {}, fmtStamp(m.at)))))
+      : el("small", { class: "sub" }, `Nothing yet. ${who_} can write to you about this delivery from the BT Driver app, and you can write here.`),
+    own && open_(o) || has ? el("div", { class: "row" }, dchat.inp, el("button", { class: "btn p", type: "button", disabled: dchat.busy, onclick: send }, "Send")) : null);
+}
 function wireBox(o) {
   const sec = (title, ...kids) => el("section", { class: "sec" }, el("h3", {}, title), kids);
   if (wire.id !== o.id || wire.sig !== wireSig(o.id)) { if (wire.id !== o.id) { wire.data = null; wire.kind = null; wire.text = ""; } loadWire(o.id); }
@@ -1245,7 +1279,9 @@ function wireBox(o) {
 function drawer() {
   const id = route.order || route.customer || "", same = !!id && drawerBox.dataset.open === id, parts = ".drawer .body, .drawer .pcol";
   const tops = same ? [...drawerBox.querySelectorAll(parts)].map(e => e.scrollTop) : [];
+  const typing = dchat.inp && document.activeElement === dchat.inp;      // a redraw must not take the cursor out of the chat box
   drawDrawer();
+  if (typing && dchat.inp.isConnected) dchat.inp.focus();
   drawerBox.dataset.open = drawerBox.firstChild ? id : "";
   if (same) drawerBox.querySelectorAll(parts).forEach((e, i) => { if (tops[i]) e.scrollTop = tops[i]; });
   const x = drawerBox.querySelector(".x");
@@ -1307,7 +1343,21 @@ function drawDrawer() {
     last && last.type !== "step.undone" && ["staff", "driver"].includes(last.source) && Date.now() - new Date(last.at) < 864e5 && B("Undo: " + EV[last.type], () => act(o, "undo"), "q", { title: "Takes back the last step the team tapped (within 24 hours)." })].filter(Boolean);
   const texts = !c || !c.phones.length || !open_(o) ? null : o.sms_updates ? el("div", { class: "acts" }, el("small", {}, "Order texts are on for this buyer."), B("They said no", () => act(o, "sms_no"), "q s"))
     : el("div", { class: "acts" }, el("small", {}, o.sms_asked ? "Buyer said no to texts." : "Ask: “May we text you updates about this order?”"), B("Said yes", () => act(o, "sms_yes"), "s"), !o.sms_asked && B("Said no", () => act(o, "sms_no"), "q s"));
-  const mapNode = (o.trail.length || (d && d.lat)) ? (drawer.map && drawer.mapFor === o.id ? drawer.map : (drawer.mapFor = o.id, drawer.map = el("div", { class: "map" }))) : null;
+  // The Burq courier's positions are kept (about every 20 seconds while it is on its way), so the route can be looked
+  // at afterwards: did it go to the right street? `near` = the closest any reading came to the address.
+  const burqHere = o.fulfil === "delivery" && ((d && d.provider === "burq") || (o.deliveries || []).some(y => y.provider === "burq"));
+  const csig = o.id + "|" + ((d && d.located_at) || "") + "|" + o.status;
+  if (burqHere && courier.sig !== csig) { if (courier.id !== o.id) courier.pts = null; courier.id = o.id; courier.sig = csig;
+    call("dash_trail", { p_order: o.id }).then(r => { if (courier.id === o.id) { courier.pts = r.courier || []; if (route.order === o.id) drawer(); } }).catch(() => {}); }
+  const cut = o.delivered_at ? new Date(o.delivered_at).getTime() + 120000 : Infinity;
+  const cpts = burqHere && courier.id === o.id && courier.pts ? courier.pts.filter(p => new Date(p[2]).getTime() <= cut) : [];
+  const path = o.trail.length ? o.trail : cpts, dest = stopAt(o);
+  const near = cpts.length && dest ? cpts.reduce((best, p) => { const m = milesBetween({ lat: p[0], lng: p[1] }, dest); return !best || m < best.m ? { m, at: p[2] } : best; }, null) : null;
+  const routeNote = !cpts.length ? null : el("small", { class: near && near.m > 0.12 && o.status === "delivered" ? "rt-late" : "sub" },
+    `The courier's route: ${cpts.length} position reading${cpts.length === 1 ? "" : "s"}, ${fmtTime(cpts[0][2])} to ${fmtTime(cpts[cpts.length - 1][2])}.`
+    + (near ? (near.m <= 0.12 ? ` It came to the address (within about ${Math.max(50, Math.round(near.m * 5280 / 50) * 50)} feet) at ${fmtTime(near.at)}.`
+      : ` The closest it came to the address was ${near.m < 0.19 ? Math.round(near.m * 5280 / 50) * 50 + " feet" : near.m.toFixed(1) + " miles"} (at ${fmtTime(near.at)})` + (o.status === "delivered" ? ": check it went to the right door." : ".")) : ""));
+  const mapNode = (path.length || (d && d.lat)) ? (drawer.map && drawer.mapFor === o.id ? drawer.map : (drawer.mapFor = o.id, drawer.map = el("div", { class: "map" }))) : null;
   // The arrangement's picture: website orders carry their product photo; Hana orders (phone, walk-in, wire) have none.
   // Clicking it opens the arrangement itself: the product page for a website order; for a Hana order the link the sender
   // put in the order (wire orders sometimes carry one), else a picture search for its name.
@@ -1342,7 +1392,7 @@ function drawDrawer() {
         burqDead(o) && el("small", { class: "rt-late" }, d.status === "provider_canceled" ? "Burq's courier cancelled. Burq sometimes finds another by itself; if this stays, book another courier or give it to your own driver below."
           : "Burq's courier fell through (" + (d.status || "").replace(/_/g, " ") + "). Book another courier or give it to your own driver below."),
         burqDead(o) && o.status === "out" && el("small", { class: "sub" }, "The order is marked on its way. If the flowers are back at the shop, tap \"Could not deliver\" and then \"Sorted, clear it\" to send it out again."),
-        canPlan(o) && el("div", { class: "acts" }, driverPick(o)), canPlan(o) && burqLine(o), mapNode,
+        canPlan(o) && el("div", { class: "acts" }, driverPick(o)), canPlan(o) && burqLine(o), mapNode, routeNote,
         o.deliveries.filter(y => safeUrl(y.proof_url)).map(y => el("a", { class: "btn s q", href: y.proof_url, target: "_blank", rel: "noopener noreferrer" }, "Burq's delivery photo"))),
       ), el("div", { class: "pcol" },
       x.card && sec(["Card message ", B("Copy", () => copyText(x.card, "Card message"), "s q")], el("div", { class: "quote" }, x.card),
@@ -1361,7 +1411,7 @@ function drawDrawer() {
         kv([["Products", money(m.product)], ["Delivery", money(m.delivery)], ["Wire relay", money(m.relay)], ["Tax", money(m.tax)], ["Discount", m.discount && Number(m.discount) ? "-" + money(m.discount) : ""], ["Tip", money(m.tip)],
           ["Total", el("b", {}, money(o.total))], ["Paid by", x.payment], ["Coupon", x.coupon], ["Taken by", x.taken_by], ["Occasion", o.occasion]])),
       ), el("div", { class: "pcol" },
-      o.channel === "wire" && o.source === "hana" && wireBox(o),
+      driverChatBox(o), o.channel === "wire" && o.source === "hana" && wireBox(o),
       sec("Buyer", c ? [el("div", { class: "row" }, el("b", { class: "grow" }, c.name || "No name"), B(`${c.orders} order${c.orders === 1 ? "" : "s"} · ${money(c.spent)}`, () => openCustomer(c.id), "s q")),
         el("div", { class: "acts" }, c.phones.map(p => el("a", { class: "btn s q", href: "tel:" + p }, icon("phone", 15), " " + phoneNice(p))),
           c.phones.slice(0, 1).map(p => B([icon("chat", 15), " Text"], () => openChat(p), "s q")), c.emails.map(e => el("a", { class: "btn s q", href: "mailto:" + e }, e))), texts]
@@ -1373,7 +1423,9 @@ function drawDrawer() {
       sec("Notes and history", drawer.note, el("div", { class: "acts" }, B("Add note", () => drawer.note.value.trim() && act(o, "note", { text: drawer.note.value.trim() }).then(() => { drawer.note.value = ""; }), "s")),
         el("ul", { class: "tl" }, o.events.slice().reverse().map(e => el("li", {}, el("time", {}, fmtStamp(e.at)), el("span", {}, el("b", {}, EV[e.type] || e.type), e.note ? ": " + e.note : "", el("small", { class: "sub" }, " · " + [e.by, SRC[e.source] || e.source].filter(Boolean).join(", "))))))),
       o.audit && o.audit.length ? sec("Who did what (owner only)", el("ul", { class: "tl" }, o.audit.map(a => el("li", {}, el("time", {}, fmtStamp(a.at)), el("span", {}, (a.actor || "Someone") + ": " + (ACT[a.action] || a.action)))))) : null))));
-  if (mapNode) drawMap(mapNode, d && d.lat ? [{ lat: d.lat, lng: d.lng, label: (d.driver || "Driver").split(" ")[0] + " · " + fmtTime(d.located_at), cls: d.provider === "burq" ? "b" : "" }] : [], o.trail);
+  if (mapNode) drawMap(mapNode, [...(dest && path.length ? [{ ...dest, label: "Address", cls: "stop" }] : []),
+    ...(d && d.lat ? [{ lat: d.lat, lng: d.lng, label: (d.driver || "Driver").split(" ")[0] + " · " + fmtTime(d.located_at), cls: d.provider === "burq" ? "b" : "" }]
+      : cpts.length ? [{ lat: cpts[cpts.length - 1][0], lng: cpts[cpts.length - 1][1], label: "Courier, last reading " + fmtTime(cpts[cpts.length - 1][2]), cls: "b" }] : [])], path);
 }
 
 // ------------------------------------------------------------------------------------------ Customers
@@ -1656,7 +1708,7 @@ views.team = { title: "Team", owner: true, mount(box) {
   const a = this.alerts;
   if (!a) return null;
   const kinds = [["wire_answer", "The wire service writes about an order"], ["new_wire", "A new wire order comes in"], ["new_web", "A new website order comes in"],
-    ["failed", "A delivery could not be made"], ["burq_cancel", "Burq's courier cancels"]];
+    ["failed", "A delivery could not be made"], ["burq_cancel", "Burq's courier cancels"], ["driver_msg", "A driver writes to the shop about an order"]];
   const set = async (k, on) => { try { this.alerts = await call("dash_alerts", { p_set: { ...a.alerts, [k]: on } }); toast(on ? "Alert on" : "Alert off"); } catch (e) { toast(e.message, true); } this.update(); };
   return el("div", { class: "card" }, el("b", { style: "font-size:1.05rem" }, "Text alerts to my phone"),
     el("small", { class: "sub" }, a.phone ? `Sent to your mobile ending ${a.ends}, from the shop's text number, 7am to 9pm. About a cent each.` : "There is no mobile number on file for you, so alerts cannot be sent. Ask Claude to add it."),
