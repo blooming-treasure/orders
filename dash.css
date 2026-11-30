@@ -498,3 +498,12 @@ svg .hit:hover,svg .hit:focus-visible{fill:rgba(13,27,20,.05)}
 .rt-late{color:#B42318;font-weight:600}
 .rt-row>.dot{flex:none;width:12px;height:12px;border-radius:50%;background:var(--leaf);border:2px solid #fff;box-shadow:0 0 0 1px var(--line)}
 .rt-row>.dot.old{background:#C9D1CC}
+
+/* ---- Wire orders: messages with the wire service (2026-11-30) ---- */
+.wms{display:flex;flex-direction:column;gap:6px;max-height:300px;overflow:auto}
+.wm{display:flex;flex-direction:column;gap:2px;padding:8px 10px;border-radius:10px;background:var(--ivory);border:1px solid var(--line);font-size:.88rem;max-width:92%}
+.wm.out{align-self:flex-end;background:#E9F6EF;border-color:#CDE9DA}
+.wm.in{align-self:flex-start}
+.wm small{color:var(--mute);font-size:.74rem}
+.wm.job{align-self:stretch;max-width:none;border-style:dashed}
+.wm.job.failed{border-color:#B42318;color:#B42318}

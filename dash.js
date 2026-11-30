@@ -307,6 +307,7 @@ views.today = { title: "Today", mount(box) {
     !h.late && h.hana && A("The Hana feed is behind: phone and walk-in orders may be missing.", systemBox),
     home.pending_devices > 0 && A(`${home.pending_devices} device${home.pending_devices > 1 ? "s" : ""} waiting for your approval`, () => go("team")),
     ...trouble.map(o => A(`${label(o)}: ${o.problem === "delayed" ? "running late" : "could not be delivered"}`, () => openOrder(o.id), true)),
+    ...home.orders.filter(o => o.wire && o.wire.unread > 0 && o.wire.last_in).map(o => A(`${label(o)}: the wire service answered: "${(o.wire.last_in.body || o.wire.last_in.title || "").slice(0, 90)}"`, () => openOrder(o.id), true)),
     ...home.orders.filter(lateFor).map(o => A(`${label(o)} will be late: promised by ${hourName(deadline(o))}, the driver should reach it about ${fmtTime(o.delivery.eta)}`, () => openOrder(o.id), true)),
     stuck.length > 0 && A(`It is past ${LATE_HOUR - 12}pm and ${stuck.length} of today's deliveries ${stuck.length === 1 ? "has" : "have"} not gone out: ` + stuck.slice(0, 5).map(o => who(o) || o.order).join(", ") + (stuck.length > 5 ? "…" : ""),
       () => { T.day = "today"; T.ful = "delivery"; show(); }, true),
@@ -1148,6 +1149,70 @@ async function loadDetail() { if (route.order) { const d = await call("dash_orde
 // Every read of an order is written to the activity log, so the open popup is not re-read with every 15-second refresh:
 // only when its line in the feed changed (status, driver, Burq, files...) or a minute has passed (notes from others).
 const detailStale = () => !detail || detail.id !== route.order || detail.line !== feedLine(route.order) || Date.now() - detail.readAt > 60000;
+// ---- Wire orders: the wire service's messages (Bloomnet / FTD / Teleflora), and ours to them (owner 2026-11-30).
+// Hana holds them; the shop PC (loop/hana_wire.py) copies them here every minute and sends what is asked here, by
+// making the same call Hana's own "Request $$$ / ANS / ASK / REJECT" buttons make. Nothing here reaches a customer.
+const WIRE_KINDS = [["request", "Request $$$"], ["ans", "Answer"], ["ask", "Ask"], ["reject", "Reject"]];
+const WIRE_NAME = { request: "Request $$$", ans: "Answer", ask: "Ask", reject: "Reject", dlcf: "Delivery confirmation" };
+const wire = { id: null, data: null, sig: "", kind: null, text: "", amount: "", busy: false };
+const wireSig = id => JSON.stringify((home.orders.find(x => x.id === id) || {}).wire || null);
+async function loadWire(id) {
+  wire.id = id; wire.sig = wireSig(id);
+  try {
+    const d = await call("dash_wire", { p_order: id });
+    if (wire.id !== id) return;
+    wire.data = d;
+    if (d.msgs.some(m => m.dir === "in" && !m.seen)) call("dash_wire_seen", { p_order: id }).then(() => refresh()).catch(() => {});      // read now
+    if (route.order === id) drawer();
+  } catch (e) { wire.data = { error: e.message, msgs: [], jobs: [], defaults: {} }; if (route.order === id) drawer(); }
+}
+function wirePick(kind, o) {
+  const d = (wire.data && wire.data.defaults) || {};
+  wire.kind = kind; wire.amount = "";
+  if (kind === "dlcf") {      // delivered when, and left with whom (the driver's own choice at the door)
+    const ev = (o.events || []).slice().reverse().find(e => /delivery\.completed/.test(e.type || "") && e.note), left = ev && /Left with: ([^(]+)/.exec(ev.note);
+    wire.text = `Delivered ${fmtStamp(o.delivered_at)}.` + (left ? ` Left with: ${left[1].trim().toLowerCase()}.` : "") + " Thank you.";
+  } else wire.text = d[kind] || (kind === "request" ? "Thank You For Your Order. But We Are Unable To Fill This Order At This Price. Can You Please Provide $0.00 Additional Funds? Thank You" : "");
+  drawer();
+}
+async function wireSend(o) {
+  const kind = wire.kind, text = wire.text.trim(), amount = kind === "request" ? Number(wire.amount) : null;
+  if (!text) return toast("Type the message first", true);
+  if (kind === "request" && !(amount > 0)) return toast("Type the extra amount you are asking for", true);
+  const photo = kind === "dlcf" ? ((o.media_list || []).filter(m => m.kind === "proof" && m.type === "photo" && m.state === "ready").pop() || {}).path || null : null;
+  const test = wire.data && wire.data.mode !== "live";
+  if (!await ask(`${WIRE_NAME[kind]} for ${label(o)}:\n\n"${text}"\n\n` + (photo ? "The delivery photo goes with it.\n\n" : "")
+    + (test ? "Test mode is on: nothing will really be sent. You will see exactly what would go." : "This goes to the wire service now, through Hana. It cannot be taken back."), test ? "Try it (test)" : "Send it")) return;
+  wire.busy = true; drawer();
+  try { await call("dash_wire_send", { p_order: o.id, p_kind: kind, p_body: text, p_amount: amount, p_photo: photo }); wire.kind = null; wire.text = ""; toast(test ? "Test request made" : "Sending to the wire service…"); await refresh(); await loadWire(o.id); }
+  catch (e) { toast("Not sent: " + e.message, true); }
+  finally { wire.busy = false; drawer(); }
+}
+function wireBox(o) {
+  const sec = (title, ...kids) => el("section", { class: "sec" }, el("h3", {}, title), kids);
+  if (wire.id !== o.id || wire.sig !== wireSig(o.id)) { if (wire.id !== o.id) { wire.data = null; wire.kind = null; wire.text = ""; } loadWire(o.id); }
+  const d = wire.data;
+  if (!d) return sec("Wire service", el("small", { class: "sub" }, "Reading the messages…"));
+  const stale = d.beat && d.beat.at ? (Date.now() - new Date(d.beat.at)) / 60000 : 999;
+  const state = d.error ? d.error : d.mode === "signin" ? "The shop PC is not signed in to Hana, so wire messages cannot be read or sent from here right now."
+    : d.mode === "off" || stale > 10 ? "The shop PC is not checking Hana right now. Messages here may be out of date, and nothing can be sent."
+    : d.mode === "test" ? "Test mode: messages are read from Hana, but nothing you send here really goes out yet." : "";
+  const waiting = d.jobs.some(j => j.state === "wanted" || j.state === "sending");
+  const B2 = (label_, fn, cls) => el("button", { class: "btn s " + (cls || "q"), type: "button", disabled: wire.busy || waiting, onclick: fn }, label_);
+  const msgs = d.msgs.map(m => el("div", { class: "wm " + m.dir }, el("b", {}, (m.dir === "in" ? "" : "We sent: ") + (m.title || "").trim()), m.body && el("span", {}, m.body),
+    el("small", {}, [fmtStamp(m.at), m.total && m.total.trim() && "order value $" + m.total.trim()].filter(Boolean).join(" · "))));
+  const jobs = d.jobs.filter(j => j.state !== "sent").slice(-3).map(j => el("div", { class: "wm job " + j.state }, el("b", {}, WIRE_NAME[j.kind] + ": " + (j.state === "wanted" || j.state === "sending" ? "sending…" : j.state === "held" ? "not sent (test mode)" : j.state === "failed" ? "NOT sent" : j.state)),
+    el("span", {}, j.state === "failed" ? j.error : j.state === "held" ? j.answer : j.body), el("small", {}, [j.by, fmtStamp(j.at)].filter(Boolean).join(" · "))));
+  const compose = wire.kind && [el("b", {}, WIRE_NAME[wire.kind]),
+    wire.kind === "request" && el("label", { class: "row" }, el("span", {}, "Extra amount $"), el("input", { class: "in", type: "number", inputmode: "decimal", min: "0", step: "0.01", style: "max-width:120px", value: wire.amount, "aria-label": "Extra amount in dollars",
+      oninput: e => { wire.amount = e.target.value; const n = Number(wire.amount); if (n > 0) { wire.text = wire.text.replace(/\$\s*[\d.,]*\d/, "$" + n.toFixed(2)); const ta = document.getElementById("wire-text"); if (ta) ta.value = wire.text; } } })),
+    el("textarea", { class: "in", id: "wire-text", rows: 4, maxlength: 600, "aria-label": "Message to the wire service", oninput: e => { wire.text = e.target.value; } }, wire.text),
+    el("div", { class: "acts" }, B2(d.mode === "live" ? "Send to the wire service" : "Try it (test mode)", () => wireSend(o), "p"), B2("Cancel", () => { wire.kind = null; drawer(); }))];
+  return sec("Wire service", state && el("small", { class: "rt-late" }, state),
+    msgs.length ? el("div", { class: "wms" }, msgs) : el("small", { class: "sub" }, "No messages with the wire service on this order yet."), jobs,
+    compose || el("div", { class: "acts" }, open_(o) && WIRE_KINDS.map(([k, t]) => B2(t, () => wirePick(k, o))),
+      o.status === "delivered" && B2("Send delivery confirmation", () => wirePick("dlcf", o))));
+}
 function drawer() {
   const id = route.order || route.customer || "", same = !!id && drawerBox.dataset.open === id, parts = ".drawer .body, .drawer .pcol";
   const tops = same ? [...drawerBox.querySelectorAll(parts)].map(e => e.scrollTop) : [];
@@ -1260,6 +1325,7 @@ function drawDrawer() {
         kv([["Products", money(m.product)], ["Delivery", money(m.delivery)], ["Wire relay", money(m.relay)], ["Tax", money(m.tax)], ["Discount", m.discount && Number(m.discount) ? "-" + money(m.discount) : ""], ["Tip", money(m.tip)],
           ["Total", el("b", {}, money(o.total))], ["Paid by", x.payment], ["Coupon", x.coupon], ["Taken by", x.taken_by], ["Occasion", o.occasion]])),
       ), el("div", { class: "pcol" },
+      o.channel === "wire" && o.source === "hana" && wireBox(o),
       sec("Buyer", c ? [el("div", { class: "row" }, el("b", { class: "grow" }, c.name || "No name"), B(`${c.orders} order${c.orders === 1 ? "" : "s"} · ${money(c.spent)}`, () => openCustomer(c.id), "s q")),
         el("div", { class: "acts" }, c.phones.map(p => el("a", { class: "btn s q", href: "tel:" + p }, icon("phone", 15), " " + phoneNice(p))),
           c.phones.slice(0, 1).map(p => B([icon("chat", 15), " Text"], () => openChat(p), "s q")), c.emails.map(e => el("a", { class: "btn s q", href: "mailto:" + e }, e))), texts]
