@@ -45,6 +45,7 @@ const ICONS = {
   back: "M15 5l-7 7 7 7",
   check: "M5 12.5l4.5 4.5L19 7.5",
   refresh: "M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7",
+  register: "M5 10h14v10H5zM8 10V5h8v5M9 14h.01M12 14h.01M15 14h.01M9 17h6",
 };
 function icon(name, size = 18) {
   const NS = "http://www.w3.org/2000/svg", s = document.createElementNS(NS, "svg"), p = document.createElementNS(NS, "path");

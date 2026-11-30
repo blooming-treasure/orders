@@ -143,7 +143,7 @@ function shell() {
   // Big screens: one sidebar, in the order of `views`. Phones: a bottom bar with the PRIMARY sections + "More", which
   // opens a sheet holding the rest. Same buttons for both: `order` keeps the sidebar order although the DOM is grouped.
   const PRIMARY = ["today", "chat", "orders", "deliveries"];
-  const navs = Object.entries(views).filter(([, v]) => isOwner() || !v.owner).map(([id, v], i) => [id, el("button", { class: "nav", type: "button", "data-v": id, style: "order:" + i, onclick: () => go(id) }, icon(v.icon || id, 20), el("span", {}, v.title))]);
+  const navs = Object.entries(views).filter(([, v]) => (isOwner() || !v.owner) && (!v.shopPc || ON_SHOP_PC)).map(([id, v], i) => [id, el("button", { class: "nav", type: "button", "data-v": id, style: "order:" + i, onclick: () => go(id) }, icon(v.icon || id, 20), el("span", {}, v.title))]);
   const pick = main => navs.filter(([id]) => PRIMARY.includes(id) === main).map(x => x[1]);
   const find = el("input", { type: "search", placeholder: findHint(), "aria-label": "Search every order by name, phone, order number, address or card message", id: "find",
     oninput: e => { const q = e.target.value.trim(); clearTimeout(find.t); if (q.length >= 3) find.t = setTimeout(() => searchAll(q), 300);
@@ -1144,6 +1144,92 @@ function driversNow(node) {
   });
   return rows.length ? [el("h3", { class: "rt-h" }, "Your drivers"), rows, el("small", { class: "sub" }, "Only you see this. A driver is followed while he has stops left on his route and the BT Driver app is sharing; his phone shows a blue marker the whole time.")] : null;
 }
+// ------------------------------------------------------------------------------------------ Register (walk-in sales)
+// Owner 2026-11-30: ringing up a walk-in in Hana is slow because every item is typed. Here a sale is built with one-tap
+// buttons (and the website's arrangements with their prices); "Send to Hana register" then puts it on HANA'S own
+// Cash & Carry screen (a small window on this PC, loop/register_window.py), where Hana works out the tax and Hana's
+// Pay button runs the card reader. This screen never takes a payment. Shop PC only.
+const RG = { lines: [], presets: null, q: "", hits: [], sizes: null, busy: false, said: null, edit: null };
+const regApi = async (path, body) => { const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : { cache: "no-store" }); return r.json(); };
+function regAdd(code, name, price) {
+  price = Math.round(Number(price) * 100) / 100;
+  if (!name || !(price > 0)) return toast("That item needs a name and a price", true);
+  const same = RG.lines.find(l => l.name === name && l.price === price);
+  if (same) same.qty = Math.min(99, same.qty + 1); else RG.lines.push({ code, name, price, qty: 1 });
+  RG.said = null; views.register.update();
+}
+const regSub = () => RG.lines.reduce((a, l) => a + l.price * l.qty, 0);
+async function regSend(action) {
+  if (RG.busy) return;
+  RG.busy = true; RG.said = { wait: action === "fill" ? "Putting it on Hana's register…" : action === "clear" ? "Clearing Hana's register…" : "Opening the Hana register…" }; views.register.update();
+  try {
+    const r = await regApi("/api/register", { action, items: RG.lines.map(l => ({ code: l.code, name: l.name, qty: l.qty, price: l.price })) });
+    if (!r.ok) throw new Error(r.why || "The Hana register could not be reached");
+    let got = null;
+    for (let i = 0; i < 120 && !got; i++) { await new Promise(k => setTimeout(k, 350)); const s = await regApi("/api/register/status?id=" + r.id); if (!s.waiting) got = s; }
+    if (!got) throw new Error("The Hana register window did not answer. Look at it: it may be loading or asking you to sign in.");
+    RG.said = { ...got, action };
+    if (action === "fill" && got.ok) RG.sent = RG.lines.map(l => ({ ...l }));
+  } catch (e) { RG.said = { ok: false, why: e.message, action }; }
+  RG.busy = false; views.register.update();
+}
+views.register = { title: "Register", icon: "register", shopPc: true, mount(box) {
+  this.left = el("div", { class: "card rgl" }); this.right = el("div", { class: "card rgr" });
+  this.find = el("input", { class: "in", type: "search", placeholder: "Find an arrangement from the website…", "aria-label": "Find a website arrangement",
+    oninput: e => { RG.q = e.target.value; RG.sizes = null; RG.hits = catFind(RG.q).filter(p => !p.plain); this.update(); } });
+  this.cn = el("input", { class: "in grow", type: "text", maxlength: 120, placeholder: "Something else (name)", "aria-label": "Item name" });
+  this.cp = el("input", { class: "in", type: "number", min: "0", step: "0.01", inputmode: "decimal", placeholder: "$", style: "max-width:110px", "aria-label": "Item price",
+    onkeydown: e => { if (e.key === "Enter") this.custom(); } });
+  box.append(el("div", { class: "headline" }, el("h1", {}, "Register"), el("small", { class: "sub" }, "Walk-in sales: build it here, the card is taken on Hana's register")), el("div", { class: "rg" }, this.left, this.right));
+  catLoad().then(() => { if (route.view === "register") this.update(); });
+  if (!RG.presets) regApi("/api/register/presets").then(r => { RG.presets = r.items || []; this.update(); }).catch(() => { RG.presets = []; this.update(); });
+  this.update();
+}, custom() {
+  regAdd("ITEM", this.cn.value.trim(), this.cp.value); if (this.cn.value.trim() && Number(this.cp.value) > 0) { this.cn.value = ""; this.cp.value = ""; this.cn.focus(); }
+}, editor() {
+  const rows = RG.edit, inp = (r, k, more) => el("input", { class: "in" + (k === "name" ? " grow" : ""), value: r[k], ...more, oninput: e => { r[k] = e.target.value; } });
+  return el("div", { class: "rge" }, el("b", {}, "One-tap buttons"), rows.map((r, i) => el("div", { class: "row" }, inp(r, "name", { type: "text", maxlength: 120, placeholder: "Name on the button", "aria-label": "Button name" }),
+      inp(r, "price", { type: "number", min: "0", step: "0.01", placeholder: "$", style: "max-width:110px", "aria-label": "Price" }), B("Remove", () => { rows.splice(i, 1); this.update(); }, "s q"))),
+    el("div", { class: "acts" }, B("Add a button", () => { rows.push({ code: "ITEM", name: "", price: "" }); this.update(); }, "s"),
+      B("Save", async () => { try { const r = await regApi("/api/register/presets", { items: rows.filter(x => String(x.name).trim()).map(x => ({ code: /florist/i.test(x.name) ? "FSC" : x.code || "ITEM", name: String(x.name).trim(), qty: 1, price: Number(x.price) })) });
+          if (!r.ok) throw new Error(r.why); RG.presets = r.items; RG.edit = null; toast("Buttons saved"); } catch (e) { toast(e.message || "Not saved", true); } this.update(); }, "s p"),
+      B("Cancel", () => { RG.edit = null; this.update(); }, "s q")));
+}, update() {
+  if (!this.left) return;
+  const s = RG.said, sub = regSub(), tax = Math.round(sub * 6) / 100;
+  this.left.replaceChildren(
+    RG.edit ? this.editor() : [el("div", { class: "rgp" }, (RG.presets || []).map(p => el("button", { class: "rgb", type: "button", onclick: () => regAdd(p.code, p.name, p.price) }, el("b", {}, p.name), el("span", {}, money(p.price)))),
+        !RG.presets && el("small", { class: "sub" }, "Loading the buttons…")),
+      isOwner() && el("button", { class: "lnk", type: "button", onclick: () => { RG.edit = (RG.presets || []).map(p => ({ ...p })); this.update(); } }, "Change these buttons")],
+    el("div", { class: "rgs" }, this.find,
+      RG.sizes ? el("div", { class: "rgz" }, el("b", {}, RG.sizes.t), el("div", { class: "acts" }, RG.sizes.v.map(v => B(`${v[0]} · ${money(v[1])}`, () => { regAdd("WEB", RG.sizes.t + " - " + v[0], v[1]); }, "s")), B("Back", () => { RG.sizes = null; this.update(); }, "s q")))
+        : RG.hits.map(p => el("button", { class: "rgh", type: "button", onclick: () => { if (p.v.length > 1) { RG.sizes = p; this.update(); } else if (p.v.length === 1) regAdd("WEB", p.t, p.v[0][1]); else toast("That arrangement has no price on the website: type it below", true); } },
+            p.i && el("img", { src: p.i, alt: "", loading: "lazy" }), el("span", {}, p.t), el("i", {}, p.from === p.to ? money(p.from) : `${money(p.from)} to ${money(p.to)}`))),
+      RG.q.trim().length >= 3 && !RG.hits.length && !RG.sizes && el("small", { class: "sub" }, "Nothing on the website by that name.")),
+    el("div", { class: "row" }, this.cn, this.cp, B("Add", () => this.custom(), "s")));
+  this.right.replaceChildren(el("b", { class: "rgt" }, "This sale"),
+    RG.lines.length ? el("div", { class: "rgls" }, RG.lines.map((l, i) => el("div", { class: "rgline" }, el("span", { class: "grow" }, l.name),
+        el("span", { class: "qty" }, el("button", { type: "button", "aria-label": "One less", onclick: () => { if (--l.qty < 1) RG.lines.splice(i, 1); RG.said = null; this.update(); } }, "−"), el("b", {}, l.qty),
+          el("button", { type: "button", "aria-label": "One more", onclick: () => { l.qty = Math.min(99, l.qty + 1); RG.said = null; this.update(); } }, "+")),
+        el("input", { class: "in", type: "number", min: "0", step: "0.01", value: l.price.toFixed(2), "aria-label": "Price of " + l.name, style: "max-width:104px",
+          onchange: e => { const v = Math.round(Number(e.target.value) * 100) / 100; if (v > 0) l.price = v; RG.said = null; this.update(); } }),
+        el("i", {}, money(l.price * l.qty)))))
+      : el("div", { class: "empty" }, "Tap a button or find an arrangement to start a sale."),
+    RG.lines.length ? el("dl", { class: "kv rgtot" }, el("dt", {}, "Subtotal"), el("dd", {}, money(sub)), el("dt", {}, "Maryland tax (6%, Hana works out the exact figure)"), el("dd", {}, money(tax)),
+      el("dt", {}, el("b", {}, "Total")), el("dd", {}, el("b", {}, money(sub + tax)))) : null,
+    el("div", { class: "acts" }, el("button", { class: "btn p rggo", type: "button", disabled: RG.busy || !RG.lines.length, onclick: () => regSend("fill") }, RG.busy ? "Working…" : "Send to Hana register"),
+      B("Clear this sale", () => { RG.lines = []; RG.said = null; this.update(); }, "q", { disabled: RG.busy || !RG.lines.length })),
+    s && s.wait ? el("small", { class: "sub" }, s.wait)
+      : s && s.ok && s.action === "fill" ? el("div", { class: "rgok" }, el("b", {}, `On Hana's register: ${s.total ? "$" + s.total : "sent"}` + (s.register ? ` · ${s.register}` : "")),
+          el("span", {}, `Hana's figures: subtotal $${s.sub}, tax $${s.tax}. Press Pay in the Hana register window and take the card on the reader as usual.`),
+          el("div", { class: "acts" }, B("Start the next sale", () => { RG.lines = []; RG.said = null; this.update(); }, "p"), B("Show the Hana register", () => regSend("show"), "q")))
+      : s && s.ok ? el("small", { class: "sub" }, s.action === "clear" ? "Hana's register is empty again." : "The Hana register window is in front.")
+      : s ? el("div", { class: "rgbad" }, el("b", {}, "Not on Hana's register"), el("span", {}, s.why || "Something went wrong."),
+          el("div", { class: "acts" }, B("Show the Hana register", () => regSend("show"), "q"),
+            s.busy && B("Clear Hana's register", async () => await ask("Clear the sale that is open on Hana's register? Only do this if nobody is in the middle of paying.", "Clear it") && regSend("clear"), "d")))
+      : null);
+} };
+
 views.deliveries = { title: "Deliveries", mount(box) {
   this.ctl = el("div", { class: "row" }); this.map = el("div", { class: "map" }); this.out = el("div", { class: "view", style: "padding:0" }); this.who = el("div", { class: "plan" });
   box.append(el("h1", {}, "Deliveries"), this.ctl, el("div", { class: "grid2" }, this.out, el("div", { class: "card" }, el("h2", {}, "Where everyone is right now"), this.map,

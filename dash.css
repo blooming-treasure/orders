@@ -533,3 +533,26 @@ h3.dayh{margin:14px 0 6px;border-radius:8px;border:1px solid var(--line)}
   .sold span+span::before{content:""}
   .headline{align-items:center}
 }
+
+/* ---- Register (walk-in sales, shop PC): one-tap buttons at the left, the sale at the right ---- */
+.rg{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:14px;align-items:start}
+.rgl,.rgr{display:flex;flex-direction:column;gap:12px}
+.rgp{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px}
+.rgb{display:flex;flex-direction:column;gap:4px;align-items:flex-start;justify-content:space-between;min-height:84px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--ivory);cursor:pointer;text-align:left;font:inherit;color:var(--ink)}
+.rgb:hover{border-color:var(--green);background:#E9F6EF}.rgb:active{transform:scale(.98)}
+.rgb b{font-size:1rem;line-height:1.25}.rgb span{font-size:1.1rem;font-weight:700;color:var(--green)}
+.rgs{display:flex;flex-direction:column;gap:6px}
+.rgh{display:flex;align-items:center;gap:10px;padding:6px 8px;border:1px solid var(--line);border-radius:10px;background:#fff;cursor:pointer;font:inherit;text-align:left}
+.rgh img{width:40px;height:40px;object-fit:cover;border-radius:8px}.rgh span{flex:1}.rgh i{font-style:normal;color:var(--mute);font-size:.86rem;white-space:nowrap}
+.rgz{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--ivory)}
+.rge{display:flex;flex-direction:column;gap:8px}
+.rgt{font-size:1.05rem}
+.rgls{display:flex;flex-direction:column}
+.rgline{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--line)}
+.rgline i{font-style:normal;font-weight:650;min-width:78px;text-align:right}
+.rgline .qty{display:inline-flex;align-items:center;gap:8px}.rgline .qty button{width:32px;height:32px;border-radius:50%;border:1px solid var(--line);background:#fff;font-size:1.1rem;cursor:pointer}
+.rgtot dd{text-align:right}
+.rggo{font-size:1.05rem;padding:13px 22px}
+.rgok,.rgbad{display:flex;flex-direction:column;gap:6px;padding:12px 14px;border-radius:12px;border:1px solid #BFE5CF;background:#E9F6EF}
+.rgbad{border-color:#F3C4BB;background:#FDEDEA}
+@media (max-width:1000px){.rg{grid-template-columns:1fr}}
