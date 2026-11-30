@@ -299,7 +299,12 @@ views.today = { title: "Today", mount(box) {
   const phone = PHONE.matches;
   this.h1.textContent = phone ? (picked ? fmtDate(picked) : T.day === "tomorrow" ? "Tomorrow, " + fmtDate(addDays(t, 1)) : T.day === "later" ? "After tomorrow" : "Today, " + fmtDate(t))
     : picked ? long(picked) + (picked === addDays(t, -1) ? " (yesterday)" : "") : T.day === "tomorrow" ? "Tomorrow · " + long(addDays(t, 1)) : T.day === "later" ? "After tomorrow" : long(t);
-  this.sold.textContent = T.day === "today" && sales != null ? money(sales) + " sold" : "";
+  // Next to the date, in the room that was already there: how many deliveries and pickups the day has (finished ones
+  // count too, cancelled ones do not), then what was sold today.
+  const dayOrders = picked ? all.filter(o => o.status !== "cancelled") : [...live.filter(inDay), ...(T.day === "today" ? done : [])];
+  const nd = dayOrders.filter(o => o.fulfil === "delivery").length, np = dayOrders.filter(o => o.fulfil === "pickup").length;
+  this.sold.replaceChildren(...[(nd || np) ? el("span", {}, `${nd} ${nd === 1 ? "delivery" : "deliveries"} · ${np} ${np === 1 ? "pickup" : "pickups"}`) : null,
+    T.day === "today" && sales != null ? el("span", {}, money(sales) + " sold") : null].filter(Boolean));
   if (document.activeElement !== this.pick) this.pick.value = picked;
   this.pickChip.classList.toggle("on", !!picked); this.pickText.textContent = picked ? fmtDate(picked) : "Pick a day";
   this.stats.replaceChildren(stat(n("received"), "To make"), stat(n("preparing"), "Being made"), stat(n("ready"), "Ready"), stat(n("out"), "On its way"),

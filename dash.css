@@ -524,3 +524,12 @@ h3.dayh{margin:14px 0 6px;border-radius:8px;border:1px solid var(--line)}
 .tbl tr.dayh.c3 td,h3.dayh.c3{background:#EEE9FB;box-shadow:inset 5px 0 0 #6250D6}
 .tbl tr.dayh.c4 td,h3.dayh.c4{background:#FCE7E2;box-shadow:inset 5px 0 0 #D9634C}
 .tbl tr.dayh td,h3.dayh{padding-left:16px}
+
+/* Today's heading: deliveries and pickups for the day, then what was sold. One line on a PC; on a phone two small
+   lines at the right that together are no taller than the date beside them. */
+.sold span+span::before{content:" · "}
+@media (max-width:860px){
+  .sold{display:flex;flex-direction:column;align-items:flex-end;font-size:.72rem;line-height:1.2}
+  .sold span+span::before{content:""}
+  .headline{align-items:center}
+}
