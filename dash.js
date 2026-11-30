@@ -470,7 +470,7 @@ const O = { q: "", channel: "", status: "", fulfil: "", range: "30", by: "due", 
 function orderQuery(extra) {
   const t = home.today, r = O.range, digits = O.q.replace(/\D/g, "");
   const from = r === "custom" ? O.from : r === "all" ? "" : r === "today" ? t : r === "next" ? t : addDays(t, -Number(r)), to = r === "custom" ? O.to : r === "next" ? addDays(t, 30) : r === "all" ? "" : r === "today" ? t : O.by === "due" ? addDays(t, 30) : t;
-  return { q: /^[\d\s().+-]{7,}$/.test(O.q) ? digits.slice(-10) : O.q, channel: O.channel, status: O.status, fulfil: O.fulfil, by: O.by, from, to, ...extra };
+  return { q: /^[\d\s().+-]{7,}$/.test(O.q) ? digits.slice(-10) : O.q, channel: O.channel, status: O.status, fulfil: O.fulfil, by: O.by, sort: O.by === "due" ? "upcoming" : "", from, to, ...extra };
 }
 async function loadOrders(more) {
   O.loading = true; views.orders.update();
@@ -1353,7 +1353,11 @@ function drawDrawer() {
   const cpts = burqHere && courier.id === o.id && courier.pts ? courier.pts.filter(p => new Date(p[2]).getTime() <= cut) : [];
   const path = o.trail.length ? o.trail : cpts, dest = stopAt(o);
   const near = cpts.length && dest ? cpts.reduce((best, p) => { const m = milesBetween({ lat: p[0], lng: p[1] }, dest); return !best || m < best.m ? { m, at: p[2] } : best; }, null) : null;
-  const routeNote = !cpts.length ? null : el("small", { class: near && near.m > 0.12 && o.status === "delivered" ? "rt-late" : "sub" },
+  const noRoute = burqHere && courier.id === o.id && courier.pts && !cpts.length && !(d && d.lat);
+  const routeNote = noRoute ? el("small", { class: "sub" }, o.status === "delivered" || o.status === "cancelled"
+      ? "No route was saved for this delivery. The courier's route is kept only for Burq deliveries made from the afternoon of Nov 30, 2026 on; earlier ones were not recorded."
+      : "The courier's route will show here once the courier is on the way.")
+    : !cpts.length ? null : el("small", { class: near && near.m > 0.12 && o.status === "delivered" ? "rt-late" : "sub" },
     `The courier's route: ${cpts.length} position reading${cpts.length === 1 ? "" : "s"}, ${fmtTime(cpts[0][2])} to ${fmtTime(cpts[cpts.length - 1][2])}.`
     + (near ? (near.m <= 0.12 ? ` It came to the address (within about ${Math.max(50, Math.round(near.m * 5280 / 50) * 50)} feet) at ${fmtTime(near.at)}.`
       : ` The closest it came to the address was ${near.m < 0.19 ? Math.round(near.m * 5280 / 50) * 50 + " feet" : near.m.toFixed(1) + " miles"} (at ${fmtTime(near.at)})` + (o.status === "delivered" ? ": check it went to the right door." : ".")) : ""));
