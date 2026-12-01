@@ -92,7 +92,7 @@ async function refresh(pre) {      // pre = answers already fetched (at start-up
   home = h;
   if (c) { if (chats && c.unread > chats.unread && route.view !== "chat") toast("New text from a customer", false, ["Open", () => go("chat")]); chats = c; }
   const fresh = seen ? home.orders.filter(o => !seen.has(o.id) && open_(o)) : [];      // orders that arrived since the last look
-  if (fresh.length) { toast(fresh.length === 1 ? `New ${CH[fresh[0].channel].toLowerCase()} order: ${fresh[0].arrangement || fresh[0].order}` : `${fresh.length} new orders`);
+  if (fresh.length) { toast(fresh.length === 1 ? `New ${CH[fresh[0].channel].toLowerCase()} order: ${fresh[0].arrangement || ordNo(fresh[0].order)}` : `${fresh.length} new orders`);
     if (document.visibilityState !== "visible") document.title = `(${fresh.length}) New order · Blooming Treasure`; }
   seen = new Set(home.orders.map(o => o.id));
   if (isDate(T.day) && route.view === "today") loadDay();      // a picked day's finished orders are not in the feed
@@ -251,7 +251,7 @@ function card(o, slim) {
     el("b", {}, el("span", { class: "nm" }, who(o) || o.buyer || "No name")),
     el("small", {}, [o.arrangement || "Order", [o.city, o.zip].filter(Boolean).join(" ")].filter(Boolean).join(" · ")),
     o.chat && o.chat.drv > 0 && el("small", {}, el("span", { class: "tag b" }, "Driver wrote")),
-    el("small", {}, [PHONE.matches ? shortNo(o) : o.order, o.buyer && !(PHONE.matches && o.channel === "wire") && "from " + o.buyer, cardNote(o), bannerNote(o), o.media ? o.media + " file" + (o.media > 1 ? "s" : "") : ""].filter(Boolean).join(" · ")),
+    el("small", {}, [PHONE.matches ? shortNo(o) : ordNo(o.order), o.buyer && !(PHONE.matches && o.channel === "wire") && "from " + o.buyer, cardNote(o), bannerNote(o), o.media ? o.media + " file" + (o.media > 1 ? "s" : "") : ""].filter(Boolean).join(" · ")),
     d && el("small", {}, d.provider === "burq" ? "Burq courier" + (d.driver ? ": " + d.driver.split(" ")[0] : "") + (d.eta && o.status === "out" ? " · arriving " + fmtTime(d.eta) : "") : "Driver: " + d.driver),
     o.burq && o.burq.state === "quoted" && el("small", {}, el("span", { class: "tag w" }, "Burq price waiting for your OK")),
     step && el("div", { class: "acts" }, B(step[0], () => act(o, step[1]), "p s")));
@@ -323,7 +323,7 @@ views.today = { title: "Today", mount(box) {
     ...home.orders.filter(o => o.chat && o.chat.drv > 0).map(o => A(`${(o.delivery && o.delivery.provider === "own" && o.delivery.driver || "The driver").split(" ")[0]} wrote about ${label(o)}: "${(o.chat.last || "").slice(0, 90)}"`, () => openOrder(o.id), true)),
     ...live.filter(burqDead).map(o => A(`${label(o)}: Burq's courier ${o.delivery.status === "provider_canceled" ? "cancelled" : "fell through"}. Open it to book another courier or give it to your driver`, () => openOrder(o.id), true)),
     ...home.orders.filter(lateFor).map(o => A(`${label(o)} will be late: promised by ${hourName(deadline(o))}, the driver should reach it about ${fmtTime(o.delivery.eta)}`, () => openOrder(o.id), true)),
-    stuck.length > 0 && A(`It is past ${LATE_HOUR - 12}pm and ${stuck.length} of today's deliveries ${stuck.length === 1 ? "has" : "have"} not gone out: ` + stuck.slice(0, 5).map(o => who(o) || o.order).join(", ") + (stuck.length > 5 ? "…" : ""),
+    stuck.length > 0 && A(`It is past ${LATE_HOUR - 12}pm and ${stuck.length} of today's deliveries ${stuck.length === 1 ? "has" : "have"} not gone out: ` + stuck.slice(0, 5).map(o => who(o) || ordNo(o.order)).join(", ") + (stuck.length > 5 ? "…" : ""),
       () => { T.day = "today"; T.ful = "delivery"; show(); }, true),
     late.length > 0 && A(`${late.length} overdue: ` + late.slice(0, 4).map(label).join(", ") + (late.length > 4 ? "…" : ""), () => { T.day = "today"; show(); }),
     ...quotes.map(o => A(`${label(o)}: Burq price ${money(o.burq.quote && o.burq.quote.fee)} waiting for your OK`, () => openOrder(o.id)))].filter(Boolean);
@@ -389,7 +389,7 @@ views.prep = { title: "Prep sheet", mount(box) {
         el("span", { class: "when" }, [o.due_date !== t && P.day === "today" ? dayLabel(o.due_date) : "", o.due_window].filter(Boolean).join(" · ")),
         el("span", { class: "grow" }), el("span", { class: "acts" }, step && B(step[0], () => act(o, step[1]), "p s"), B("Open", () => openOrder(o.id), "q s"))),
       lines(o).map(it => el("b", {}, (Number(it.qty) > 1 ? it.qty + " × " : "") + it.name)),
-      el("small", {}, [o.order, who(o) && "for " + who(o), [o.city, o.zip].filter(Boolean).join(" ")].filter(Boolean).join(" · ")),
+      el("small", {}, [ordNo(o.order), who(o) && "for " + who(o), [o.city, o.zip].filter(Boolean).join(" ")].filter(Boolean).join(" · ")),
       o.card_text && el("div", { class: "quote" }, o.card_text), o.card && el("small", { class: o.card_written ? "sub" : "tag w" }, o.card_written ? "Card written " + fmtTime(o.card_written) : "Card not written yet"),
       o.instructions && el("small", {}, el("b", {}, "Instructions: "), o.instructions)); };
   this.list.replaceChildren(...todo.map(row), made.length ? el("section", { class: "col" }, el("h2", {}, "Already made", el("span", {}, made.length)), made.map(o => card(o, true))) : "");
@@ -457,7 +457,7 @@ views.chat = { title: "Texts", mount(box) {
   this.head.replaceChildren(PHONE.matches && el("button", { class: "btn s q", type: "button", onclick: () => { X.phone = ""; X.thread = null; X.files = []; show(); } }, icon("back", 15), " All texts"),
     el("b", {}, (t && t.name) || phoneNice(X.phone)), t && t.name ? el("small", { class: "sub" }, phoneNice(X.phone)) : "",
     el("a", { class: "btn s q", href: "tel:" + X.phone }, icon("phone", 15), " Call"), t && t.customer_id ? B("Customer", () => openCustomer(t.customer_id), "s q") : "",
-    ...(t ? t.orders.map(o => B(`${o.order} · ${ST[o.status] || o.status}`, () => openOrder(o.id), "s q", { title: [o.arrangement, dayLabel(o.due_date)].filter(Boolean).join(" · ") })) : []),
+    ...(t ? t.orders.map(o => B(`${ordNo(o.order)} · ${ST[o.status] || o.status}`, () => openOrder(o.id), "s q", { title: [o.arrangement, dayLabel(o.due_date)].filter(Boolean).join(" · ") })) : []),
     t && t.stopped ? el("span", { class: "tag b" }, "Replied STOP: cannot be texted") : t && !t.can_text ? el("span", { class: "tag w" }, "Has not texted the shop or agreed to texts yet") : "");
   const key = X.phone + "|" + (t ? t.messages.map(m => m.id + m.state).join() : "…");
   if (key === this.key) return;
@@ -475,7 +475,8 @@ const O = { q: "", channel: "", status: "", fulfil: "", range: "30", by: "due", 
 function orderQuery(extra) {
   const t = home.today, r = O.range, digits = O.q.replace(/\D/g, "");
   const from = r === "custom" ? O.from : r === "all" ? "" : r === "today" ? t : r === "next" ? t : addDays(t, -Number(r)), to = r === "custom" ? O.to : r === "next" ? addDays(t, 30) : r === "all" ? "" : r === "today" ? t : O.by === "due" ? addDays(t, 30) : t;
-  return { q: /^[\d\s().+-]{7,}$/.test(O.q) ? digits.slice(-10) : O.q, channel: O.channel, status: O.status, fulfil: O.fulfil, by: O.by, from, to, ...extra };
+  return { q: /^\s*#\s*\d+\s*$/.test(O.q) ? digits : /^[\d\s().+-]{7,}$/.test(O.q) ? digits.slice(-10) : O.q, channel:      // "#4851" = the short order number
+ O.channel, status: O.status, fulfil: O.fulfil, by: O.by, from, to, ...extra };
 }
 async function loadOrders(more) {
   O.loading = true; views.allorders.update();
@@ -492,7 +493,7 @@ async function exportCsv() {
   const a = el("a", { href: URL.createObjectURL(new Blob(["﻿" + csv], { type: "text/csv" })), download: `orders-${home.today}.csv` }); document.body.append(a); a.click(); a.remove();
   toast(`Saved ${rows.length} orders`);
 }
-const shortNo = o => o.source === "hana" ? "#" + String(o.order).slice(-6) : o.order;
+const shortNo = o => ordNo(o.order);
 function orderList(rows, withDay) {       // phones
   return el("div", { class: "olist" }, rows.map(o => el("button", { class: "orow" + (o.problem || o.issue ? " bad" : ""), type: "button", onclick: () => openOrder(o.id) },
     el("span", { class: "l1" }, el("b", {}, who(o) || o.buyer || "No name"), el("i", {}, money(o.total))),
@@ -519,7 +520,7 @@ function orderTable(rows, withDay = true, grouped = false) {
   return el("div", { class: "wrap" }, el("table", { class: "tbl" }, el("thead", {}, el("tr", {}, ["Due", "Order", "For", "Arrangement", "Status", "Total"].map((h, i) => el("th", { class: i === 5 ? "num" : "" }, h)))),
     el("tbody", {}, groups.map(([day, xs]) => [grouped && head(day, xs.length), xs.map(o => el("tr", { tabindex: 0, onclick: () => openOrder(o.id) },
       el("td", {}, withDay && !grouped ? dayLabel(o.due_date) : "", el("small", {}, o.due_window || "")),
-      el("td", {}, el("div", { class: "tags" }, chTag(o), o.fulfil === "pickup" && el("span", { class: "tag pk" }, "Pickup")), el("small", {}, o.order)),
+      el("td", {}, el("div", { class: "tags" }, chTag(o), o.fulfil === "pickup" && el("span", { class: "tag pk" }, "Pickup")), el("small", {}, ordNo(o.order))),
       el("td", {}, who(o) || "—", el("small", {}, [[o.city, o.zip].filter(Boolean).join(" "), o.buyer && "from " + o.buyer].filter(Boolean).join(" · "))),
       el("td", {}, o.arrangement || "—", el("small", {}, [o.card && "card message", o.media ? o.media + " file" + (o.media > 1 ? "s" : "") : ""].filter(Boolean).join(" · "))),
       el("td", {}, stPill(o), (o.problem || o.issue) && el("small", {}, o.problem === "delayed" ? "running late" : "could not deliver")),
@@ -972,10 +973,10 @@ async function drawMap(node, points, trail) {
 const freshPos = d => d.pos && Date.now() - new Date(d.pos.at) < 20 * 60000;      // a pin only for a position under 20 minutes old
 const livePoints = () => [
   ...home.drivers.filter(freshPos).map(d => ({ ...d.pos, label: d.name.split(" ")[0] + " · " + fmtTime(d.pos.at) })),
-  ...home.orders.filter(o => o.status === "out" && o.delivery && o.delivery.provider === "burq" && o.delivery.lat).map(o => ({ lat: o.delivery.lat, lng: o.delivery.lng, label: "Burq · " + (who(o) || o.order), cls: "b" }))];
+  ...home.orders.filter(o => o.status === "out" && o.delivery && o.delivery.provider === "burq" && o.delivery.lat).map(o => ({ lat: o.delivery.lat, lng: o.delivery.lng, label: "Burq · " + (who(o) || ordNo(o.order)), cls: "b" }))];
 function driverPick(o) {
   const d = o.delivery;
-  return el("select", { class: "in", "aria-label": "Driver for " + o.order, disabled: busy, onclick: e => e.stopPropagation(), onchange: e => e.target.value === "-" ? act(o, "unassign") : e.target.value && act(o, "assign", { driver_id: e.target.value }) },
+  return el("select", { class: "in", "aria-label": "Driver for " + ordNo(o.order), disabled: busy, onclick: e => e.stopPropagation(), onchange: e => e.target.value === "-" ? act(o, "unassign") : e.target.value && act(o, "assign", { driver_id: e.target.value }) },
     el("option", { value: "" }, d ? "Driver: " + d.driver : "Assign a driver"), home.drivers.map(x => el("option", { value: x.id }, x.name)), d && el("option", { value: "-" }, "No driver"));
 }
 const canPlan = o => o.fulfil === "delivery" && ["received", "preparing", "ready"].includes(o.status) && !burqLive(o);
@@ -1090,13 +1091,13 @@ function routePlanner(cand) {
   const ib = (label, title, fn, off) => el("button", { class: "btn s q rt-b", type: "button", title, "aria-label": title, disabled: busy || off, onclick: e => { e.stopPropagation(); fn(); } }, label);
   const line = (o, i) => el("div", { class: "rt-row" + (i == null ? "" : " stop"), "data-id": o.id },
     i == null ? null : el("span", { class: "rt-grip", title: "Drag to move this stop", "aria-hidden": "true" }, "⠿"), i == null ? null : el("span", { class: "rt-n" }, String(i + 1)),
-    el("div", { class: "grow", role: "button", tabindex: 0, onclick: () => openOrder(o.id) }, el("b", {}, who(o) || o.order),
+    el("div", { class: "grow", role: "button", tabindex: 0, onclick: () => openOrder(o.id) }, el("b", {}, who(o) || ordNo(o.order)),
       el("small", {}, [o.recipient ? [o.recipient.address, o.city].filter(Boolean).join(", ") : "No address", !stopAt(o) && "not on the map"].filter(Boolean).join(" · ")),
       el("small", {}, [o.status === "ready" ? "Ready" : o.status === "preparing" ? "Being made" : "Not started", o.due_window, i == null && o.delivery && o.delivery.driver ? "with " + o.delivery.driver : "",
         i != null && D.day === "today" && arrive[i] ? "about " + fmtTime(new Date(arrive[i]).toISOString()) + " if leaving now" : ""].filter(Boolean).join(" · "))),
     i != null && tooLate(i) ? el("span", { class: "tag b", title: "Leaving now, this stop would be reached after its time. Move it up, or send it by Burq." }, "Late for " + hourName(tooLate(i)))
       : WINDOW_TAG[windowRank(o)] && el("span", { class: "tag w" }, WINDOW_TAG[windowRank(o)]),
-    i == null ? ib("+ Add", "Add " + (who(o) || o.order) + " to the route", () => { p.ids.push(o.id); show(); })
+    i == null ? ib("+ Add", "Add " + (who(o) || ordNo(o.order)) + " to the route", () => { p.ids.push(o.id); show(); })
       : [ib("↑", "Move up", () => move(i, -1), i === 0), ib("↓", "Move down", () => move(i, 1), i === stops.length - 1), ib("✕", "Take off the route", () => { p.ids.splice(i, 1); show(); })]);
   // Drag a stop by its handle (mouse or finger): the rows move as you drag, the new order is kept when you let go.
   const list = el("div", { class: "rt-stops" }, stops.map(line));
@@ -1125,7 +1126,7 @@ function routePlanner(cand) {
       el("button", { class: "btn p", type: "button", disabled: busy || same, onclick: dispatchRoute }, same ? `${first} has this route` : stops.some(o => o.delivery && o.delivery.driver_id === drv.id && o.delivery.stop) ? `Update ${first}'s route` : `Send route to ${first}`),
       el("small", { class: "sub" }, `${stops.length} stop${stops.length === 1 ? "" : "s"}` + (legs.src === "google" && legs.miles ? ` · ${legs.miles} road miles` : miles ? ` · about ${miles < 10 ? miles.toFixed(1) : Math.round(miles)} miles in a straight line` : "")
         + ` · about ${Math.round(legs.mins.reduce((a, m) => a + m + DWELL, 0))} minutes (${legs.src === "google" ? "Google road times" : "estimated"})`)) : null,
-    stops.some((o, i) => tooLate(i)) ? el("small", { class: "rt-late" }, "Leaving now, " + stops.filter((o, i) => tooLate(i)).map(o => who(o) || o.order).join(", ") + " would arrive after the promised time. Move it up the route or send it by Burq.") : null,
+    stops.some((o, i) => tooLate(i)) ? el("small", { class: "rt-late" }, "Leaving now, " + stops.filter((o, i) => tooLate(i)).map(o => who(o) || ordNo(o.order)).join(", ") + " would arrive after the promised time. Move it up the route or send it by Burq.") : null,
     stops.length ? el("small", { class: "sub" }, `${first} sees these stops in this order on the driver page. Each customer is told "on its way" when ${first} starts their stop.`) : null,
     rest.length ? [el("h3", { class: "rt-h" }, "Not on this route"), rest.map(o => line(o, null))] : null);
 }
@@ -1361,8 +1362,8 @@ views.deliveries = { title: "Deliveries", mount(box) {
     el("div", { class: "tags" }, chTag(o), stPill(o), open_(o) && o.delivery && o.delivery.provider === "own" && o.delivery.stop && el("span", { class: "tag" }, "Stop " + o.delivery.stop),
       (o.problem || o.issue) && el("span", { class: "tag b" }, o.problem === "delayed" ? "Running late" : "Could not deliver"),
       lateFor(o) ? el("span", { class: "tag b" }, lateFor(o)) : open_(o) && o.delivery && o.delivery.provider === "own" && o.delivery.eta && el("span", { class: "tag" }, "About " + fmtTime(o.delivery.eta)), el("span", { class: "when" }, [o.due_date !== day && open_(o) ? dayLabel(o.due_date) : "", o.due_window].filter(Boolean).join(" · "))),
-    el("b", {}, who(o) || o.order), el("small", {}, o.recipient ? [o.recipient.address, o.city, o.zip].filter(Boolean).join(", ") : "No address on this order"),
-    el("small", {}, [o.arrangement, o.order].filter(Boolean).join(" · ")),
+    el("b", {}, who(o) || ordNo(o.order)), el("small", {}, o.recipient ? [o.recipient.address, o.city, o.zip].filter(Boolean).join(", ") : "No address on this order"),
+    el("small", {}, [o.arrangement, ordNo(o.order)].filter(Boolean).join(" · ")),
     burqDead(o) && el("span", { class: "tag b" }, "Courier cancelled"),
     o.delivery && o.delivery.provider === "burq" && el("small", {}, "Burq: " + (o.delivery.status || "").replace(/_/g, " ") + (o.delivery.eta && o.status === "out" ? " · arriving " + fmtTime(o.delivery.eta) : "")),
     isOwner() && o.courier_cost != null && el("small", {}, "Burq charged " + money(o.courier_cost / 100)),
@@ -1377,7 +1378,7 @@ views.deliveries = { title: "Deliveries", mount(box) {
   // A route being planned is drawn as a line from the shop through its stops, and its stops carry their number.
   const planned = D.plan.driver && D.plan.ids ? D.plan.ids : [], n = id => planned.indexOf(id) + 1;
   const path = planned.map(id => live.find(o => o.id === id)).filter(o => o && stopAt(o)).map(o => [stopAt(o).lat, stopAt(o).lng]);
-  drawMap(this.map, [...livePoints(), ...live.filter(o => o.recipient && o.recipient.lat).map(o => ({ lat: o.recipient.lat, lng: o.recipient.lng, label: (n(o.id) ? n(o.id) + " · " : "") + (who(o) || o.order).split(" ")[0], cls: "stop" }))],
+  drawMap(this.map, [...livePoints(), ...live.filter(o => o.recipient && o.recipient.lat).map(o => ({ lat: o.recipient.lat, lng: o.recipient.lng, label: (n(o.id) ? n(o.id) + " · " : "") + (who(o) || ordNo(o.order)).split(" ")[0], cls: "stop" }))],
     path.length ? [[SHOP_AT.lat, SHOP_AT.lng], ...path] : null);
 } };
 
@@ -1618,11 +1619,11 @@ function drawDrawer() {
     : el("a", { class: "pic none", ...picLink }, el("small", { class: "sub" }, web ? "This product has no picture on the website. Click to open it there."
       : sent ? "No picture came with this order. Click to open the link the sender included." : "No picture came with this order (Hana sends text only). Click to search for what it looks like."));
   const extras = x.extras && kv(Object.entries(x.extras).filter(([k]) => !["To", "Delivery date", "Pickup date", "Sender phone", "Occasion"].includes(k)));     // Vase, Notes, Fulfillment, Delivery time...
-  drawerBox.replaceChildren(el("div", { class: "scrim", onclick: closeDrawer }), el("aside", { class: "drawer wide", role: "dialog", "aria-modal": "true", "aria-label": "Order " + o.order },
+  drawerBox.replaceChildren(el("div", { class: "scrim", onclick: closeDrawer }), el("aside", { class: "drawer wide", role: "dialog", "aria-modal": "true", "aria-label": "Order " + ordNo(o.order) },
     el("header", {}, el("div", { class: "row" }, el("h2", {}, o.arrangement || "Order"), el("button", { class: "x", type: "button", "aria-label": "Close", onclick: closeDrawer }, icon("close", 20))),
       el("div", { class: "tags" }, chTag(o), stPill(o), o.fulfil === "pickup" && el("span", { class: "tag pk" }, "Pickup"), o.tone === "quiet" && el("span", { class: "tag q" }, "Sympathy: quiet wording"),
         (o.problem || o.issue) && el("span", { class: "tag b" }, o.problem === "delayed" ? "Running late" : "Could not deliver"), x.hana_status === "Rejected" && el("span", { class: "tag b" }, "Rejected in Hana"),
-        el("span", { class: "sub" }, [o.order, dayLabel(o.due_date), o.due_window].filter(Boolean).join(" · "))),
+        el("span", { class: "sub" }, [ordNo(o.order), dayLabel(o.due_date), o.due_window].filter(Boolean).join(" · "))),
       o.status !== "cancelled" && el("div", { class: "steps", title: ST[o.status] }, [0, 1, 2, 3, 4].map(i => el("span", { class: i <= rank ? "on" : "" }))),
       moves.length ? el("div", { class: "acts" }, moves) : null),
     el("div", { class: "body" }, el("div", { class: "pcol" }, pic,
@@ -1715,8 +1716,8 @@ function customerDrawer() {
         el("small", { class: "sub" }, c.phones.length ? (c.sms_updates ? "Order-update texts: yes." : "Order-update texts: no answer or said no.") + " Offers by text: " + (c.sms_marketing ? "yes." : "never asked.") : "No mobile number on file.")),
       c.recipients.length ? sec("Sends flowers to", el("div", { class: "tags" }, c.recipients.map(n => el("span", { class: "tag q" }, n)))) : null,
       sec("Orders", c.orders.map(o => el("div", { class: "tk", role: "button", tabindex: 0, onclick: () => go(route.view, "/o/" + o.id) }, el("div", { class: "tags" }, chTag(o), stPill(o), el("span", { class: "when" }, fmtDate(o.due_date || o.placed_at))),
-        el("b", {}, o.arrangement || "Order"), el("small", {}, [who(o) && "For " + who(o), o.order, money(o.total)].filter(Boolean).join(" · "))))),
-      c.messages.length ? sec("Messages", el("ul", { class: "tl" }, c.messages.map(g => el("li", {}, el("time", {}, fmtStamp(g.sent_at || g.send_after)), el("span", {}, (MSG[g.template] || g.template) + " · " + (MSG_STATE[g.state] || g.state) + " · " + g.order))))) : null,
+        el("b", {}, o.arrangement || "Order"), el("small", {}, [who(o) && "For " + who(o), ordNo(o.order), money(o.total)].filter(Boolean).join(" · "))))),
+      c.messages.length ? sec("Messages", el("ul", { class: "tl" }, c.messages.map(g => el("li", {}, el("time", {}, fmtStamp(g.sent_at || g.send_after)), el("span", {}, (MSG[g.template] || g.template) + " · " + (MSG_STATE[g.state] || g.state) + " · " + ordNo(g.order)))))) : null,
       c.consents.length ? sec("Text permission history", el("ul", { class: "tl" }, c.consents.map(k => el("li", {}, el("time", {}, fmtStamp(k.at)), el("span", {}, (k.state === "granted" ? "Yes" : "No") + " to " + (k.purpose === "marketing" ? "offers" : "order updates"), el("small", { class: "sub" }, " · " + k.source)))))) : null)));
 }
 
@@ -1732,10 +1733,10 @@ update() {
   this.ctl.replaceChildren(chipRow([["", "All"], ...Object.entries(MSG_STATE).filter(([k]) => k !== "held")], () => M.state, v => { M.state = v; this.load(); }));
   this.out.replaceChildren(!M.rows ? el("div", { class: "center" }, "Loading…") : !M.rows.length ? el("div", { class: "card empty" }, "No messages.") :
     PHONE.matches ? el("div", { class: "olist" }, M.rows.map(g => prow("mrow", () => openOrder(g.order_id), MSG[g.template] || g.template, MSG_STATE[g.state] || g.state,
-      [g.buyer, g.order].filter(Boolean).join(" · "), fmtStamp(g.sent_at || g.send_after), g.error))) :
+      [g.buyer, ordNo(g.order)].filter(Boolean).join(" · "), fmtStamp(g.sent_at || g.send_after), g.error))) :
     el("div", { class: "wrap" }, el("table", { class: "tbl" }, el("thead", {}, el("tr", {}, ["When", "Message", "Buyer", "Order", "State"].map(h => el("th", {}, h)))),
       el("tbody", {}, M.rows.map(g => el("tr", { tabindex: 0, onclick: () => openOrder(g.order_id) }, el("td", {}, fmtStamp(g.sent_at || g.send_after)), el("td", {}, MSG[g.template] || g.template),
-        el("td", {}, g.buyer || "—"), el("td", {}, el("span", { class: "tag " + g.order_channel }, CH[g.order_channel]), " " + g.order), el("td", {}, MSG_STATE[g.state] || g.state, g.error && el("small", {}, g.error))))))));
+        el("td", {}, g.buyer || "—"), el("td", {}, el("span", { class: "tag " + g.order_channel }, CH[g.order_channel]), " " + ordNo(g.order)), el("td", {}, MSG_STATE[g.state] || g.state, g.error && el("small", {}, g.error))))))));
 } };
 
 // ------------------------------------------------------------------------------------------ Reports (owner)
@@ -1996,11 +1997,11 @@ views.activity = { title: "Activity", owner: true, mount(box) {
 }, update() {
   const more = a => [a.detail.q && `“${a.detail.q}”`, a.detail.text, a.detail.label, a.detail.kind, a.detail.name, a.detail.status, a.detail.fee && money(a.detail.fee), a.detail.error].filter(Boolean).join(" · ");
   this.out.replaceChildren(!A.rows.length ? el("div", { class: "card empty" }, "Nothing yet.") : PHONE.matches ? el("div", { class: "olist" }, A.rows.map(a => prow("arow", a.order_id && (() => openOrder(a.order_id)), ACT[a.action] || a.action, "",
-      [a.actor, a.order].filter(Boolean).join(" · ") || "—", fmtStamp(a.at), [...new Set([more(a), a.device, a.ip].filter(Boolean))].join(" · ")))) :
+      [a.actor, ordNo(a.order)].filter(Boolean).join(" · ") || "—", fmtStamp(a.at), [...new Set([more(a), a.device, a.ip].filter(Boolean))].join(" · ")))) :
     el("div", { class: "wrap" }, el("table", { class: "tbl" }, el("thead", {}, el("tr", {}, ["When", "Who", "What", "Order", "Device"].map(h => el("th", {}, h)))),
     el("tbody", {}, A.rows.map(a => el("tr", { style: a.order_id ? "" : "cursor:default", tabindex: a.order_id ? 0 : null, onclick: () => a.order_id && openOrder(a.order_id) }, el("td", {}, fmtStamp(a.at)), el("td", {}, a.actor || "—"),
       el("td", {}, ACT[a.action] || a.action, el("small", {}, more(a))),
-      el("td", {}, a.order || ""), el("td", {}, a.device || "", el("small", {}, a.ip || ""))))))),
+      el("td", {}, ordNo(a.order) || ""), el("td", {}, a.device || "", el("small", {}, a.ip || ""))))))),
     A.more && el("div", { class: "row", style: "margin-top:10px" }, B("Show more", () => loadActivity(true), "q")));
 } };
 
