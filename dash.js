@@ -975,7 +975,7 @@ async function drawMap(node, points, trail) {
   }
   m._marks.forEach(x => x.remove());
   const all = [{ lng: SHOP[0], lat: SHOP[1], label: "Shop", cls: "shop" }, ...points];
-  m._marks = all.map(p => new maplibregl.Marker({ element: el("div", {}, el("div", { class: "mlabel" }, p.label), el("div", { class: "dot " + (p.cls || "") })) }).setLngLat([p.lng, p.lat]).addTo(m));
+  m._marks = all.map(p => new maplibregl.Marker({ element: el("div", { class: "mk" }, el("div", { class: "mlabel" }, p.label), el("div", { class: "dot " + (p.cls || "") })) }).setLngLat([p.lng, p.lat]).addTo(m));
   const line = (trail || []).map(t => [t[1], t[0]]);
   if (m.getSource("trail")) m.getSource("trail").setData({ type: "Feature", geometry: { type: "LineString", coordinates: line } });
   const key = JSON.stringify([points.length, line.length > 0]);
@@ -1055,8 +1055,20 @@ async function roadTimes(key, optimize) {
     if (r.off || !Array.isArray(r.legs)) { p.googleOff = true; return; }      // not switched on: stay with the estimate
     if (!p.ids || p.ids.join(",") !== key) return;                              // the route changed while Google was answering
     if (optimize && Array.isArray(r.order) && r.order.length === p.ids.length) p.ids = r.order.map(i => p.ids[i]);
-    p.legs = { key: p.ids.join(","), src: "google", mins: r.legs, miles: r.miles }; show();
+    p.legs = { key: p.ids.join(","), src: "google", mins: r.legs, miles: r.miles, road: roadLine(r.lines) }; show();
   } catch (e) { p.googleOff = true; }
+}
+// Google's road line for the route: one encoded line per leg (shop -> stop 1 -> stop 2 ...), joined into [[lat, lng], …].
+// Null when Google sent none: the map then joins the pins with straight lines, as before.
+function decodeLine(s) {
+  const out = []; let i = 0, lat = 0, lng = 0;
+  const next = () => { let r = 0, sh = 0, b; do { b = s.charCodeAt(i++) - 63; r |= (b & 31) << sh; sh += 5; } while (b >= 32 && i < s.length); return r & 1 ? ~(r >> 1) : r >> 1; };
+  while (i < s.length) { lat += next(); lng += next(); out.push([lat / 1e5, lng / 1e5]); }
+  return out;
+}
+function roadLine(lines) {
+  if (!Array.isArray(lines) || !lines.length || lines.some(x => typeof x !== "string" || !x)) return null;
+  try { const pts = lines.flatMap(decodeLine); return pts.length > 1 && pts.every(p => Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180) ? pts : null; } catch (e) { return null; }
 }
 // The latest time a stop may arrive, from its window ("Before 12 PM", "Morning", "Before 3 PM"), or null.
 function deadline(o) {
@@ -1418,8 +1430,10 @@ views.deliveries = { title: "Deliveries", mount(box) {
   // A route being planned is drawn as a line from the shop through its stops, and its stops carry their number.
   const planned = D.plan.driver && D.plan.ids ? D.plan.ids : [], n = id => planned.indexOf(id) + 1;
   const path = planned.map(id => live.find(o => o.id === id)).filter(o => o && stopAt(o)).map(o => [stopAt(o).lat, stopAt(o).lng]);
+  // Along the real roads once Google has answered for exactly these stops in this order; straight lines until then.
+  const lg = D.plan.legs, road = planned.length && lg && lg.road && lg.key === planned.join(",") ? lg.road : null;
   drawMap(this.map, [...livePoints(), ...live.filter(o => o.recipient && o.recipient.lat).map(o => ({ lat: o.recipient.lat, lng: o.recipient.lng, label: (n(o.id) ? n(o.id) + " · " : "") + (who(o) || ordNo(o.order)).split(" ")[0], cls: "stop" }))],
-    path.length ? [[SHOP_AT.lat, SHOP_AT.lng], ...path] : null);
+    road || (path.length ? [[SHOP_AT.lat, SHOP_AT.lng], ...path] : null));
 } };
 
 // "Burq it": ask the shop PC for Burq's price, show it, book on one confirm. Nothing is booked without that confirm.

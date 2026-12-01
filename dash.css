@@ -624,3 +624,9 @@ details.fold>.in-fold{display:flex;flex-direction:column;gap:8px;padding:2px 13p
 .wms>.wm,.wm{flex:none}
 .wm span,.wm b{overflow-wrap:anywhere}
 @media (max-width:1099px){.wms{max-height:none;overflow:visible}}
+
+/* 2026-12-01 map pins: the pin's CENTRE sits on the address (it used to sit left of it by half its label's width),
+   with the name centred just above it. */
+.mk{position:relative;width:0;height:0}
+.mk .dot{position:absolute;left:0;top:0;transform:translate(-50%,-50%)}
+.mk .mlabel{position:absolute;left:0;bottom:11px;transform:translateX(-50%);white-space:nowrap}
