@@ -1430,6 +1430,20 @@ async function burqAsk(o) {
   if (await ask(`Send this order to Burq?\n\n${label(o)}` + (to ? `\n${to}` : "") + "\n\nThe cheapest courier is booked by itself if it costs $18 or less, and Burq charges the shop. Over $18 you see the prices first and choose.", "Yes, Burq it"))
     act(o, "burq_quote", {}, true);
 }
+// Owner / staff take a delivery back from a shop driver (2026-12-01: the owner tapped "Take this delivery" and then
+// "Start delivery" in the driver app as a test and could not put it back from here). Not on its way yet: the driver
+// is simply removed. Already marked on its way: that step is undone first (which also cancels an "on its way"
+// message that has not gone out), then the driver is removed. The order waits for a driver again.
+async function takeBack(o) {
+  const who_ = ((o.delivery && o.delivery.driver) || "the driver").split(" ")[0], out = o.status === "out";
+  if (!await ask(`Take ${label(o)} back from ${who_}?
+
+` + (out ? "It is marked on its way. That step is undone, an \"on its way\" message that has not gone out yet is cancelled, and the order waits for a driver again."
+    : "The order waits for a driver again."), "Yes, take it back")) return;
+  if (out) { await act(o, "undo"); const now = home.orders.find(x => x.id === o.id); if (now && now.status === "out") return; }      // the undo was refused: leave it
+  await act(o, "unassign", {}, true);
+  toast(`${label(o)} is back with the shop, waiting for a driver.`);
+}
 function burqLine(o, compact) {
   const b = o.burq, test = b && b.test ? el("span", { class: "tag w", title: "Test mode: no courier is booked and nothing is charged." }, "TEST") : null;
   if (!b || b.state === "failed" || (b.state === "booked" && b.test)) return el("span", { class: "acts" },
@@ -1719,7 +1733,10 @@ function drawDrawer() {
         burqDead(o) && el("small", { class: "rt-late" }, d.status === "provider_canceled" ? "Burq's courier cancelled. Burq sometimes finds another by itself; if this stays, book another courier or give it to your own driver below."
           : "Burq's courier fell through (" + (d.status || "").replace(/_/g, " ") + "). Book another courier or give it to your own driver below."),
         burqDead(o) && o.status === "out" && el("small", { class: "sub" }, "The order is marked on its way. If the flowers are back at the shop, tap \"Could not deliver\" and then \"Sorted, clear it\" to send it out again."),
-        canPlan(o) && el("div", { class: "acts" }, driverPick(o)), canPlan(o) && burqLine(o), mapNode, routeNote,
+        canPlan(o) && el("div", { class: "acts" }, d && d.provider === "own" && el("small", { class: "sub" }, "Give it to someone else:"), driverPick(o)),
+        d && d.provider === "own" && d.driver_id && ["received", "preparing", "ready", "out"].includes(o.status) && el("div", { class: "acts" },
+          B("Take it back from " + (d.driver || "the driver").split(" ")[0], () => takeBack(o), "s q", { title: "Removes the driver. If it is marked on its way, that step is undone first." })),
+        canPlan(o) && burqLine(o), mapNode, routeNote,
         o.deliveries.filter(y => safeUrl(y.proof_url)).map(y => el("a", { class: "btn s q", href: y.proof_url, target: "_blank", rel: "noopener noreferrer" }, "Burq's delivery photo"))) : null;
   const secBuyer = S("buyer", "customers", "Buyer", c ? [el("div", { class: "row" }, el("b", { class: "grow" }, c.name || "No name"), B(`${c.orders} order${c.orders === 1 ? "" : "s"} · ${money(c.spent)}`, () => openCustomer(c.id), "s q")),
         el("div", { class: "acts" }, c.phones.map(p => el("a", { class: "btn s q", href: "tel:" + p }, icon("phone", 15), " " + phoneNice(p))),
