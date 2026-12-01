@@ -251,7 +251,7 @@ function card(o, slim) {
     el("b", {}, el("span", { class: "nm" }, who(o) || o.buyer || "No name")),
     el("small", {}, [o.arrangement || "Order", [o.city, o.zip].filter(Boolean).join(" ")].filter(Boolean).join(" · ")),
     o.chat && o.chat.drv > 0 && el("small", {}, el("span", { class: "tag b" }, "Driver wrote")),
-    el("small", {}, [PHONE.matches ? shortNo(o) : ordNo(o.order), o.buyer && !(PHONE.matches && o.channel === "wire") && "from " + o.buyer, cardNote(o), bannerNote(o), o.media ? o.media + " file" + (o.media > 1 ? "s" : "") : ""].filter(Boolean).join(" · ")),
+    el("small", {}, [shortNo(o), cardNote(o), bannerNote(o), o.media ? o.media + " file" + (o.media > 1 ? "s" : "") : ""].filter(Boolean).join(" · ")),
     d && el("small", {}, d.provider === "burq" ? "Burq courier" + (d.driver ? ": " + d.driver.split(" ")[0] : "") + (d.eta && o.status === "out" ? " · arriving " + fmtTime(d.eta) : "") : "Driver: " + d.driver),
     o.burq && o.burq.state === "quoted" && el("small", {}, el("span", { class: "tag w" }, "Burq price waiting for your OK")),
     step && el("div", { class: "acts" }, B(step[0], () => act(o, step[1]), "p s")));
@@ -521,7 +521,7 @@ function orderTable(rows, withDay = true, grouped = false) {
     el("tbody", {}, groups.map(([day, xs]) => [grouped && head(day, xs.length), xs.map(o => el("tr", { tabindex: 0, onclick: () => openOrder(o.id) },
       el("td", {}, withDay && !grouped ? dayLabel(o.due_date) : "", el("small", {}, o.due_window || "")),
       el("td", {}, el("div", { class: "tags" }, chTag(o), o.fulfil === "pickup" && el("span", { class: "tag pk" }, "Pickup")), el("small", {}, ordNo(o.order))),
-      el("td", {}, who(o) || "—", el("small", {}, [[o.city, o.zip].filter(Boolean).join(" "), o.buyer && "from " + o.buyer].filter(Boolean).join(" · "))),
+      el("td", {}, who(o) || "—", el("small", {}, [o.city, o.zip].filter(Boolean).join(" "))),
       el("td", {}, o.arrangement || "—", el("small", {}, [o.card && "card message", o.media ? o.media + " file" + (o.media > 1 ? "s" : "") : ""].filter(Boolean).join(" · "))),
       el("td", {}, stPill(o), (o.problem || o.issue) && el("small", {}, o.problem === "delayed" ? "running late" : "could not deliver")),
       el("td", { class: "num" }, money(o.total))))]))));
