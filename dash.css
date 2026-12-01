@@ -569,3 +569,7 @@ html body{-webkit-user-select:text!important;user-select:text!important}
 button,select,summary,.rt-grip,.tabs,.nav{-webkit-user-select:none;user-select:none}
 .copymenu{position:fixed;z-index:9999;padding:9px 18px;border-radius:9px;border:1px solid var(--line);background:#fff;color:var(--ink);font:600 .9rem/1 inherit;box-shadow:0 8px 24px rgba(13,27,20,.18);cursor:pointer}
 .copymenu:hover{background:var(--cream)}
+
+/* What a driver's phone says about its location sharing: the whole sentence shows, red when something is wrong. */
+.rt-row .grow small.geo{white-space:normal;overflow:visible}
+.rt-row .grow small.geo.rt-late{color:#B42318}

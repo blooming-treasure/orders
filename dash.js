@@ -1143,12 +1143,40 @@ function routePlanner(cand) {
 }
 // Owner only (the database gives a driver's position to nobody else): where each shop driver was last seen, and what
 // he did today. A driver is followed while he has stops left on his route and the BT Driver app is sharing.
+// What each driver's PHONE last said about its location sharing (045, owner only): one word, never a position.
+// Without it a phone that is not sharing looks the same as a driver who is simply not out.
+const GEO = { rows: [], at: 0, busy: false, sig: "" };
+async function loadGeo() {
+  if (!isOwner() || GEO.busy || Date.now() - GEO.at < 20000) return;
+  GEO.busy = true;
+  try { const r = await call("dash_driver_status", {}), sig = JSON.stringify(r); GEO.at = Date.now(); if (sig !== GEO.sig) { GEO.sig = sig; GEO.rows = r || []; if (route.view === "deliveries" && !typing()) views.deliveries.update(); } } catch (e) { /* next round */ }
+  GEO.busy = false;
+}
+setInterval(() => { if (home && route.view === "deliveries" && document.visibilityState === "visible") loadGeo(); }, 30000);
+function geoSay(g) {
+  if (!g) return null;
+  const left = g.left > 0, ago = iso => Math.round((Date.now() - new Date(iso)) / 60000);
+  if (!g.at) return left ? { bad: true, text: "His phone has not reported in yet. Ask him to open the BT Driver app." } : null;
+  const when = ago(g.at) < 2 ? "just now" : fmtStamp(g.at), heard = ` (his phone said so ${when})`;
+  if (g.state === "off") return { bad: true, text: "Location sharing is switched OFF in his BT Driver app. He turns it on with \"Turn on\" at the top of the app." + heard };
+  if (g.state === "denied") return { bad: true, text: "His phone is blocking location for BT Driver. On the iPhone: Settings > BT Driver > Location > While Using the App." + heard };
+  if (!left) return null;
+  if (!g.app) return { bad: true, text: "He is using the driver page in a web browser, not the BT Driver app. A browser shares only while a delivery is on its way and the page stays on screen." + heard };
+  if (g.state === "on") { const p = g.last_point ? ago(g.last_point) : null;
+    return p != null && p < 3 ? { bad: false, text: "His phone is sharing its location." }
+      : ago(g.at) < 2 ? { bad: false, text: "His phone says it is sharing. Waiting for the next position." }
+      : { bad: true, text: `The app said it was sharing ${when}, but ${g.last_point ? "no position has arrived since " + fmtStamp(g.last_point) : "no position has ever arrived"}. If he closed BT Driver, he needs to open it again.` }; }
+  if (g.state === "asking") return { bad: ago(g.at) >= 2, text: "His phone is waiting for its first location fix" + (ago(g.at) >= 2 ? ` since ${when}.` : ".") };
+  if (g.state === "weak") return { bad: true, text: "His phone cannot get a location fix right now." + heard };
+  return { bad: true, text: `BT Driver is not following his phone although he has ${g.left} stop${g.left === 1 ? "" : "s"} left. Ask him to open the app.` + heard };
+}
 function driversNow(node) {
-  const rows = home.drivers.filter(d => d.pos || (d.day && (d.day.stops || d.day.left))).map(d => {
-    const day = d.day || {}, mins = d.pos ? Math.round((Date.now() - new Date(d.pos.at)) / 60000) : null;
+  const geoOf = d => geoSay(GEO.rows.find(g => g.id === d.id));
+  const rows = home.drivers.filter(d => d.pos || (d.day && (d.day.stops || d.day.left)) || (geoOf(d) || {}).bad).map(d => {
+    const day = d.day || {}, mins = d.pos ? Math.round((Date.now() - new Date(d.pos.at)) / 60000) : null, say = geoOf(d);
     const seen = !d.pos ? "Not sharing a location" : mins < 2 ? "Here right now" : mins < 60 ? `Seen ${mins} minutes ago (${fmtTime(d.pos.at)})` : `Last seen ${fmtTime(d.pos.at)}`;
     return el("div", { class: "rt-row" }, el("span", { class: "dot " + (freshPos(d) ? "" : "old") }),
-      el("div", { class: "grow" }, el("b", {}, d.name), el("small", {}, seen),
+      el("div", { class: "grow" }, el("b", {}, d.name), el("small", {}, seen), say && el("small", { class: "geo" + (say.bad ? " rt-late" : "") }, say.text),
         el("small", {}, [day.left ? `${day.left} stop${day.left === 1 ? "" : "s"} left` : "", day.stops ? `${day.stops} delivered today` : "", day.miles > 0 ? `about ${day.miles} miles` : "",
           day.first && day.last && day.last !== day.first ? `on the road ${fmtTime(day.first)} to ${fmtTime(day.last)}` : ""].filter(Boolean).join(" · "))),
       d.pos && el("button", { class: "btn s q", type: "button", onclick: () => { const m = node._map; if (m) m.flyTo({ center: [d.pos.lng, d.pos.lat], zoom: 14 }); } }, "Show"),
@@ -1364,6 +1392,7 @@ views.deliveries = { title: "Deliveries", mount(box) {
   box.append(el("h1", {}, "Deliveries"), this.ctl, el("div", { class: "grid2" }, this.out, el("div", { class: "card" }, el("h2", {}, "Where everyone is right now"), this.map,
     el("p", { class: "sub" }, "Green = a shop driver. Blue = a Burq courier with the flowers. White = a stop still to do."), this.who)));
 }, update() {
+  loadGeo();
   this.who.replaceChildren(...(isOwner() ? [driversNow(this.map)].flat(2).filter(Boolean) : []));
   const t = home.today, day = D.day === "today" ? t : addDays(t, 1);
   if (D.plan.day !== D.day) { D.plan.day = D.day; D.plan.ids = null; }      // another day = another route
