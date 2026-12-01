@@ -573,3 +573,47 @@ button,select,summary,.rt-grip,.tabs,.nav{-webkit-user-select:none;user-select:n
 /* What a driver's phone says about its location sharing: the whole sentence shows, red when something is wrong. */
 .rt-row .grow small.geo{white-space:normal;overflow:visible}
 .rt-row .grow small.geo.rt-late{color:#B42318}
+
+/* 2026-12-01 order popup: every box has its own icon and colour, so the eye finds it at a glance
+   (owner: "everything seems all same like a long document"). k-to = deliver to / pickup, k-items, k-card (card
+   message, on paper), k-banner, k-dlv (driver / Burq), k-wire, k-chat; buyer, photos, tracking, notes stay plain. */
+.sec.k{--kc:#33423B;--kb:#E7ECE9;gap:9px}
+.sec.k>h3,.sec.k>summary{font-size:.8rem;color:var(--kc);gap:9px}
+.sec.k .kic{flex:none;width:28px;height:28px;border-radius:8px;display:grid;place-items:center;background:var(--kb);color:var(--kc)}
+.sec.k-to{--kc:#075C38;--kb:var(--mint);border-top:3px solid var(--leaf)}
+.sec.k-items{--kc:#0D1B14;--kb:#DDE3DF;border-top:3px solid var(--ink)}
+.sec.k-card{--kc:#7A4F00;--kb:#FFE3A3;border-top:3px solid #EDA100;background:#FFFBF0}
+.sec.k-banner{--kc:#4A35B5;--kb:#EAE6FF;border-top:3px solid #6250D6}
+.sec.k-dlv{--kc:#A0144A;--kb:var(--blush);border-top:3px solid #D92D6B}
+.sec.k-wire{--kc:var(--blue);--kb:var(--blue-bg);border-top:3px solid #2A78D6}
+.sec.k-chat{--kc:var(--blue);--kb:var(--blue-bg)}
+.k-to .big{font-size:1.3rem;line-height:1.2;letter-spacing:-.01em}
+.k-to .addr{font-size:1.05rem;font-weight:500;line-height:1.35}
+.k-card .quote{background:#fff;border-left-color:#EDA100;font-size:1.05rem;line-height:1.5;padding:11px 13px}
+.k-banner .quote{border-left-color:#6250D6;font-weight:600}
+.items{display:flex;flex-direction:column}
+.it{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:baseline;padding:9px 0;border-bottom:1px solid var(--line)}
+.it:first-child{padding-top:2px}
+.it .q{font-weight:700;color:var(--green);min-width:24px}
+.it .n{font-weight:600;font-size:1.02rem;line-height:1.35;overflow-wrap:anywhere}
+.it .p{font-weight:700;font-variant-numeric:tabular-nums}
+.k-items .kv{font-size:.88rem;color:var(--mute)}
+.k-items .total{display:flex;justify-content:space-between;align-items:baseline;border-top:2px solid var(--ink);padding-top:8px;font-size:1.25rem;font-weight:700;font-variant-numeric:tabular-nums}
+.k-items .np{background:var(--blue-bg);color:var(--blue);border-radius:8px;padding:7px 10px;font-weight:600;line-height:1.4}
+/* boxes that start closed: one bar with what is inside */
+details.sec.fold{display:block;padding:0}
+details.fold>summary{list-style:none;cursor:pointer;display:flex;align-items:center;min-height:48px;padding:8px 13px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;border-radius:var(--r)}
+details.fold>summary::-webkit-details-marker{display:none}
+details.fold>summary>span:not(.kic){flex:none}
+details.fold>summary small{flex:1;min-width:0;text-transform:none;letter-spacing:0;font-weight:500;font-size:.84rem;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+details.fold.has-note>summary small{color:var(--warn);font-weight:600}
+details.fold>summary::after{content:"";flex:none;width:8px;height:8px;margin:0 4px 3px 6px;border-right:2px solid var(--mute);border-bottom:2px solid var(--mute);transform:rotate(45deg)}
+details.fold[open]>summary::after{transform:rotate(-135deg);margin-bottom:-3px}
+details.fold>summary:hover{background:var(--cream)}
+details.fold>.in-fold{display:flex;flex-direction:column;gap:8px;padding:2px 13px 13px}
+/* one column (phones, small windows): picture, deliver to, items, card, banner, delivery, photos, then the rest */
+@media (max-width:1099px){
+  .drawer.wide .body>.pcol{display:contents}
+  .drawer.wide .body .sec.ph{order:1}
+  .drawer.wide .body>.pcol.c3>*{order:2}
+}

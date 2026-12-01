@@ -1477,19 +1477,30 @@ function wirePick(kind, o, amount, text) {
 }
 // Owner only: is this wire order worth filling at this price? The order's value, what the shop keeps after the wire
 // service's split, and the shop's OWN delivery price for that distance against the delivery money that was sent.
-function wireCheck(o, d) {
+// A wire service can change an order's price after it came in ("... Your New Price: 95.00"). Hana's order total keeps
+// the first figure, so the popup reads the newest such message and uses that as the order's total. null = no change.
+// Hana sends some names with web codes in them ("baby&apos;s breath"): shown as plain text.
+const plain = s => String(s == null ? "" : s).replace(/&apos;|&#0*39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+function wirePrice(o) {
+  if (o.channel !== "wire" || wire.id !== o.id || !wire.data) return null;
+  const hit = (wire.data.msgs || []).filter(m => m.dir === "in").map(m => ({ m, x: /new\s+price\s*:?\s*\$?\s*([\d,]+(?:\.\d{1,2})?)/i.exec(m.body || "") })).filter(y => y.x).pop();
+  if (!hit) return null;
+  const now = Number(hit.x[1].replace(/,/g, "")), was = Number(o.total) || 0;
+  return now > 0 && Math.abs(now - was) > 0.004 ? { now, was, at: hit.m.at } : null;
+}
+function wireCheck(o, d, np) {
   if (d.keep_pct == null) return null;
-  const m = (o.detail && o.detail.money) || {}, flowers = Number(m.product) || 0, dlv = Number(m.delivery) || 0, value = flowers + dlv || Number(o.total) || 0;
+  const m = (o.detail && o.detail.money) || {}, flowers = Number(m.product) || 0, dlv = Number(m.delivery) || 0, value = np ? np.now : flowers + dlv || Number(o.total) || 0, raise = np ? Math.max(0, np.now - np.was) : 0;
   if (!(value > 0)) return null;
   const at = stopAt(o), miles = at ? milesBetween(SHOP_AT, at) : null, band = miles != null && Array.isArray(d.fees) ? d.fees.find(f => miles <= Number(f[0])) : null;
-  const fee = band ? Number(band[1]) : null, more = fee != null ? Math.max(0, Math.ceil(fee - dlv)) : 0;
+  const fee = band ? Number(band[1]) : null, more = fee != null ? Math.max(0, Math.ceil(fee - dlv - raise)) : 0;
   const pct = wire.keepEdit ? el("span", { class: "acts" }, el("input", { class: "in", id: "wire-keep", type: "number", min: "40", max: "100", step: "0.5", value: d.keep_pct, style: "max-width:90px", "aria-label": "Percent of a wire order the shop keeps" }),
       el("button", { class: "btn s p", type: "button", onclick: async () => { try { const r = await call("dash_wire_keep", { p_pct: Number(document.getElementById("wire-keep").value) }); d.keep_pct = r.keep_pct; wire.keepEdit = false; drawer(); } catch (e) { toast(e.message, true); } } }, "Save"))
     : el("button", { class: "lnk", type: "button", onclick: () => { wire.keepEdit = true; drawer(); } }, "change the " + d.keep_pct + "%");
   return el("div", { class: "wcheck" }, el("b", {}, "Price check"),
-    el("span", {}, `Order value ${money(value)}` + (flowers && dlv ? ` (flowers ${money(flowers)} + delivery ${money(dlv)})` : "") + `. After the wire service's share you keep about ${money(value * d.keep_pct / 100)} (${d.keep_pct}%). `, pct),
+    el("span", {}, `Order value ${money(value)}` + (np ? ` (the wire service changed it; it came in at ${money(np.was)})` : flowers && dlv ? ` (flowers ${money(flowers)} + delivery ${money(dlv)})` : "") + `. After the wire service's share you keep about ${money(value * d.keep_pct / 100)} (${d.keep_pct}%). `, pct),
     miles == null ? el("span", {}, "No map point for this address yet, so the distance cannot be checked.")
-      : el("span", {}, `${miles.toFixed(1)} miles from the shop. ` + (fee == null ? "That is past your delivery price list." : `Your own delivery price for that is ${money(fee)}; this order came with ${money(dlv)} for delivery.`)
+      : el("span", {}, `${miles.toFixed(1)} miles from the shop. ` + (fee == null ? "That is past your delivery price list." : `Your own delivery price for that is ${money(fee)}; this order came with ${money(dlv)} for delivery` + (raise > 0 ? `, and the wire service has added ${money(raise)} since.` : "."))
           + (more > 0 ? ` That is ${money(more)} short.` : fee != null ? " The delivery money covers it." : "")),
     more > 0 && open_(o) && el("div", { class: "acts" }, el("button", { class: "btn s p", type: "button", disabled: wire.busy, onclick: () => wirePick("request", o, more) }, `Ask for ${money(more)} more`)));
 }
@@ -1526,14 +1537,14 @@ function driverChatBox(o) {
   if (!dchat.inp || dchat.inpFor !== o.id) { dchat.inpFor = o.id; dchat.inp = el("input", { class: "in grow", type: "text", maxlength: 600, placeholder: "Write to the driver…", "aria-label": "Message to the driver about this order",
     onkeydown: e => { if (e.key === "Enter") { e.preventDefault(); dchat.send && dchat.send(); } } }); }
   dchat.send = send;
-  return el("section", { class: "sec" }, el("h3", {}, "Chat with " + who_ + " about this order"),
+  return el("section", { class: "sec k k-chat" }, el("h3", {}, el("span", { class: "kic" }, icon("chat", 15)), "Chat with " + who_ + " about this order"),
     !d ? el("small", { class: "sub" }, "Reading…") : d.error ? el("small", { class: "rt-late" }, d.error)
       : d.msgs.length ? el("div", { class: "wms" }, d.msgs.map(m => el("div", { class: "wm " + (m.from === "driver" ? "in" : "out") }, el("b", {}, m.name + (m.from === "driver" ? " (driver)" : "")), el("span", {}, m.body), el("small", {}, fmtStamp(m.at)))))
       : el("small", { class: "sub" }, `Nothing yet. ${who_} can write to you about this delivery from the BT Driver app, and you can write here.`),
     own && open_(o) || has ? el("div", { class: "row" }, dchat.inp, el("button", { class: "btn p", type: "button", disabled: dchat.busy, onclick: send }, "Send")) : null);
 }
 function wireBox(o) {
-  const sec = (title, ...kids) => el("section", { class: "sec" }, el("h3", {}, title), kids);
+  const sec = (title, ...kids) => el("section", { class: "sec k k-wire" }, el("h3", {}, el("span", { class: "kic" }, icon("messages", 15)), title), kids);
   if (wire.id !== o.id || wire.sig !== wireSig(o.id)) { if (wire.id !== o.id) { wire.data = null; wire.kind = null; wire.text = ""; } loadWire(o.id); }
   const d = wire.data;
   if (!d) return sec("Wire service", el("small", { class: "sub" }, "Reading the messages…"));
@@ -1553,7 +1564,7 @@ function wireBox(o) {
     el("textarea", { class: "in", id: "wire-text", rows: 4, maxlength: 600, "aria-label": "Message to the wire service", oninput: e => { wire.text = e.target.value; } }, wire.text),
     el("div", { class: "acts" }, B2(d.mode === "live" ? "Send to the wire service" : "Try it (test mode)", () => wireSend(o), "p"), B2("Cancel", () => { wire.kind = null; drawer(); }))];
   const hm = d.hana_mark, gotIn = d.msgs.some(m => m.dir === "in");
-  return sec("Wire service", state && el("small", { class: "rt-late" }, state), isOwner() && !wire.kind && wireCheck(o, d),
+  return sec("Wire service", state && el("small", { class: "rt-late" }, state), isOwner() && !wire.kind && wireCheck(o, d, wirePrice(o)),
     hm && el("small", { class: hm.state === "failed" || hm.state === "missing" ? "rt-late" : "sub" }, (hm.state === "done" ? "Marked delivered in Hana ✓ " : hm.state === "already" ? "Hana already had it as delivered. " : "Not marked delivered in Hana yet: ") + (hm.note || "") + " · " + fmtStamp(hm.at)),
     msgs.length ? el("div", { class: "wms" }, msgs) : el("small", { class: "sub" }, "No messages with the wire service on this order yet."), jobs,
     compose || el("div", { class: "acts" }, open_(o) && gotIn && B2("Accept", () => wirePick("ans", o, 0, "Thank You. We Accept This Order At The New Price And Will Fill It."), "p"),
@@ -1591,7 +1602,7 @@ function drawDrawer() {
   const sec = (title, ...kids) => kids.flat().some(Boolean) ? el("section", { class: "sec" }, el("h3", {}, title), kids) : null;
   const kv = pairs => el("dl", { class: "kv" }, pairs.filter(p => p && p[1] != null && p[1] !== "" && p[1] !== "$0.00").map(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]));
   const m = x.money || {};
-  if (!drawer.note || drawer.noteFor !== o.id) { drawer.note = el("textarea", { class: "in", placeholder: "Add a note for the team (customers never see notes)", "aria-label": "Note" }); drawer.noteFor = o.id; drawer.bar = el("div"); }
+  if (!drawer.note || drawer.noteFor !== o.id) { drawer.note = el("textarea", { class: "in", placeholder: "Add a note for the team (customers never see notes)", "aria-label": "Note" }); drawer.noteFor = o.id; drawer.bar = el("div"); drawer.open = {}; }
   // The photo a Burq courier took at the door. It is a web address on Burq's storage, not a file of ours, so it was only
   // a small link under Delivery and the owner looked for it under the order's photos (2026-11-29). It now sits there.
   const courierPics = (o.deliveries || []).filter(y => safeUrl(y.proof_url));
@@ -1659,20 +1670,41 @@ function drawDrawer() {
     : el("a", { class: "pic none", ...picLink }, el("small", { class: "sub" }, web ? "This product has no picture on the website. Click to open it there."
       : sent ? "No picture came with this order. Click to open the link the sender included." : "No picture came with this order (Hana sends text only). Click to search for what it looks like."));
   const extras = x.extras && kv(Object.entries(x.extras).filter(([k]) => !["To", "Delivery date", "Pickup date", "Sender phone", "Occasion"].includes(k)));     // Vase, Notes, Fulfillment, Delivery time...
-  drawerBox.replaceChildren(el("div", { class: "scrim", onclick: closeDrawer }), el("aside", { class: "drawer wide", role: "dialog", "aria-modal": "true", "aria-label": "Order " + ordNo(o.order) },
-    el("header", {}, el("div", { class: "row" }, el("h2", {}, o.arrangement || "Order"), el("button", { class: "x", type: "button", "aria-label": "Close", onclick: closeDrawer }, icon("close", 20))),
-      el("div", { class: "tags" }, chTag(o), stPill(o), o.fulfil === "pickup" && el("span", { class: "tag pk" }, "Pickup"), o.tone === "quiet" && el("span", { class: "tag q" }, "Sympathy: quiet wording"),
-        (o.problem || o.issue) && el("span", { class: "tag b" }, o.problem === "delayed" ? "Running late" : "Could not deliver"), x.hana_status === "Rejected" && el("span", { class: "tag b" }, "Rejected in Hana"),
-        el("span", { class: "sub" }, [ordNo(o.order), dayLabel(o.due_date), o.due_window].filter(Boolean).join(" · "))),
-      o.status !== "cancelled" && el("div", { class: "steps", title: ST[o.status] }, [0, 1, 2, 3, 4].map(i => el("span", { class: i <= rank ? "on" : "" }))),
-      moves.length ? el("div", { class: "acts" }, moves) : null),
-    el("div", { class: "body" }, el("div", { class: "pcol" }, pic,
-      o.fulfil === "delivery" && sec("Deliver to", r ? [el("b", {}, r.name || o.for || ""), el("div", {}, addr),
+  // ---- The boxes of the popup (owner, 2026-12-01: "too much going on ... everything seems all same like a long
+  // document"). Each box has its own icon and colour (S), the long history boxes start closed (fold), and the order is:
+  //   PC, three columns:  picture, deliver to, photos  |  items, card message, banner, delivery (driver / Burq)  |
+  //                       driver chat, wire service, buyer, tracking page, notes (closed), who did what (closed)
+  //   Phone, one column:  picture, deliver to, items, card message, banner, delivery, photos, then the third column.
+  const S = (kind, ic, title, ...kids) => kids.flat().some(Boolean) ? el("section", { class: "sec k k-" + kind }, el("h3", {}, el("span", { class: "kic" }, icon(ic, 15)), title), kids) : null;
+  const fold = (kind, ic, title, hint, ...kids) => el("details", { class: "sec k fold k-" + kind, open: drawer.open[kind] ? true : null, ontoggle: e => { drawer.open[kind] = e.target.open; } },
+    el("summary", {}, el("span", { class: "kic" }, icon(ic, 15)), el("span", {}, title), el("small", {}, hint || "")), el("div", { class: "in-fold" }, kids));
+  const np = wirePrice(o);
+  const secTo = o.fulfil === "delivery" ? S("to", "pin", "Deliver to", r ? [el("b", { class: "big" }, r.name || o.for || ""), el("div", { class: "addr" }, addr),
         el("div", { class: "acts" }, el("a", { class: "btn s q", href: "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(addr), target: "_blank", rel: "noopener noreferrer" }, icon("pin", 15), " Map"),
           r.phone && el("a", { class: "btn s q", href: "tel:" + r.phone }, icon("phone", 15), " " + phoneNice(r.phone)), B("Copy address", () => copyText(addr, "Address"), "s q"))] : el("small", {}, "No address on this order."),
-        o.instructions && el("div", { class: "quote" }, o.instructions), o.addr_note && el("small", { class: "sub" }, "Driver's note for this address: " + o.addr_note), extras),
-      o.fulfil === "pickup" && sec("Pickup", o.instructions && el("div", { class: "quote" }, o.instructions), extras),
-      o.fulfil === "delivery" && o.status !== "cancelled" && sec("Delivery",
+        o.instructions && el("div", { class: "quote" }, o.instructions), o.addr_note && el("small", { class: "sub" }, "Driver's note for this address: " + o.addr_note), extras)
+    : o.fulfil === "pickup" ? S("to", "pin", "Pickup", o.instructions && el("div", { class: "quote" }, o.instructions), extras) : null;
+  const secPhotos = S("ph", "camera", "Photos and videos", o.media_list.length || courierPics.length ? el("div", { class: "tiles" }, o.media_list.map(f => mediaTile(f, delMedia, showMedia)), courierPics.map(courierTile)) : el("small", { class: "sub" }, "Nothing added yet."), drawer.bar,
+        el("div", { class: "acts" }, B([icon("camera", 15), " Arrangement photo"], () => upload("bloom"), "s", { title: "The buyer sees this on the tracking page, and it marks the order ready." }),
+          B("Delivery proof", () => upload("proof"), "s q"), B("Other", () => upload("other"), "s q")),
+        (o.media_list.length || courierPics.length) ? el("small", { class: "sub" }, "Added the wrong one? Tap it, then Delete.") : null);
+  if (secPhotos) secPhotos.classList.add("ph");
+  const secItems = S("items", "orders", "Items",
+        el("div", { class: "items" }, (x.items || []).map(it => el("div", { class: "it" }, el("span", { class: "q" }, (Number(it.qty) || 1) + "×"), el("span", { class: "n" }, plain(it.name)), el("span", { class: "p" }, money(it.amount))))),
+        kv([["Products", money(m.product)], ["Delivery", money(m.delivery)], ["Wire relay", money(m.relay)], ["Tax", money(m.tax)], ["Discount", m.discount && Number(m.discount) ? "-" + money(m.discount) : ""], ["Tip", money(m.tip)],
+          np && ["Total when it came in", money(np.was)]]),
+        el("div", { class: "total" }, el("span", {}, "Total"), el("b", {}, money(np ? np.now : o.total))),
+        np && el("small", { class: "np" }, `The wire service changed the price to ${money(np.now)} on ${fmtStamp(np.at)}. It came in at ${money(np.was)}.`),
+        kv([["Paid by", x.payment], ["Coupon", x.coupon], ["Taken by", x.taken_by], ["Occasion", o.occasion]]));
+  const secCard = x.card ? S("card", "card", ["Card message ", B("Copy", () => copyText(x.card, "Card message"), "s q")], el("div", { class: "quote" }, x.card),
+        el("div", { class: "acts" }, ON_SHOP_PC && B([icon("card", 15), " Write it in Card Studio"], () => openStudio("card", o.order), "s", { title: "Opens this card in Card Studio, ready to write on the right card." }),
+          el("small", { class: "sub" }, x.card_written ? "Written by the pen " + fmtStamp(x.card_written) : "Not written yet"))) : null;
+  const secBanner = x.banner ? S("banner", "ribbon", ["Banner ", x.banner.text && B("Copy", () => copyText(x.banner.text, "Banner wording"), "s q")],
+        x.banner.text ? el("div", { class: "quote" }, x.banner.text) : el("small", { class: "sub" }, "The wording was not found by itself: Ribbon Studio shows the order's notes to pick it from."),
+        x.banner.style && el("small", { class: "sub" }, x.banner.style),
+        el("div", { class: "acts" }, ON_SHOP_PC && B([icon("ribbon", 15), " Print it in Ribbon Studio"], () => openStudio("ribbon", o.order), "s", { title: "Opens this order's banner in Ribbon Studio with the wording filled in. Check it, then print." }),
+          el("small", { class: "sub" }, x.banner.printed ? "Printed " + fmtStamp(x.banner.printed) : "Not printed yet"))) : null;
+  const secDelivery = o.fulfil === "delivery" && o.status !== "cancelled" ? S("dlv", "deliveries", "Delivery",
         d && kv([[d.provider === "burq" ? "Burq courier" : "Shop driver", d.driver || "not assigned yet"], ["Vehicle", d.vehicle], ["Status", (d.status || "").replace(/_/g, " ")], ["Arriving about", o.status === "out" ? fmtTime(d.eta) : ""],
           safeUrl(d.tracking_url) && ["Burq tracking", el("a", { class: "btn s q", href: d.tracking_url, target: "_blank", rel: "noopener noreferrer" }, "Open")],
           ...(isOwner() && o.courier_cost != null ? [["Burq charged the shop", money(o.courier_cost / 100)], ["Customer paid for delivery", Number(m.delivery) ? money(m.delivery) : "nothing"],
@@ -1681,36 +1713,35 @@ function drawDrawer() {
           : "Burq's courier fell through (" + (d.status || "").replace(/_/g, " ") + "). Book another courier or give it to your own driver below."),
         burqDead(o) && o.status === "out" && el("small", { class: "sub" }, "The order is marked on its way. If the flowers are back at the shop, tap \"Could not deliver\" and then \"Sorted, clear it\" to send it out again."),
         canPlan(o) && el("div", { class: "acts" }, driverPick(o)), canPlan(o) && burqLine(o), mapNode, routeNote,
-        o.deliveries.filter(y => safeUrl(y.proof_url)).map(y => el("a", { class: "btn s q", href: y.proof_url, target: "_blank", rel: "noopener noreferrer" }, "Burq's delivery photo"))),
-      ), el("div", { class: "pcol" },
-      x.card && sec(["Card message ", B("Copy", () => copyText(x.card, "Card message"), "s q")], el("div", { class: "quote" }, x.card),
-        el("div", { class: "acts" }, ON_SHOP_PC && B([icon("card", 15), " Write it in Card Studio"], () => openStudio("card", o.order), "s", { title: "Opens this card in Card Studio, ready to write on the right card." }),
-          el("small", { class: "sub" }, x.card_written ? "Written by the pen " + fmtStamp(x.card_written) : "Not written yet"))),
-      x.banner && sec(["Banner ", x.banner.text && B("Copy", () => copyText(x.banner.text, "Banner wording"), "s q")],
-        x.banner.text ? el("div", { class: "quote" }, x.banner.text) : el("small", { class: "sub" }, "The wording was not found by itself: Ribbon Studio shows the order's notes to pick it from."),
-        x.banner.style && el("small", { class: "sub" }, x.banner.style),
-        el("div", { class: "acts" }, ON_SHOP_PC && B([icon("ribbon", 15), " Print it in Ribbon Studio"], () => openStudio("ribbon", o.order), "s", { title: "Opens this order's banner in Ribbon Studio with the wording filled in. Check it, then print." }),
-          el("small", { class: "sub" }, x.banner.printed ? "Printed " + fmtStamp(x.banner.printed) : "Not printed yet"))),
-      sec("Photos and videos", o.media_list.length || courierPics.length ? el("div", { class: "tiles" }, o.media_list.map(f => mediaTile(f, delMedia, showMedia)), courierPics.map(courierTile)) : el("small", { class: "sub" }, "Nothing added yet."), drawer.bar,
-        el("div", { class: "acts" }, B([icon("camera", 15), " Arrangement photo"], () => upload("bloom"), "s", { title: "The buyer sees this on the tracking page, and it marks the order ready." }),
-          B("Delivery proof", () => upload("proof"), "s q"), B("Other", () => upload("other"), "s q")),
-        el("small", { class: "sub" }, "Added the wrong one? Tap it, then Delete. Photos are otherwise kept for good. Videos are compressed by the shop PC and also saved in its Blooming Treasure Orders folder.")),
-      sec("Items", (x.items || []).map(it => el("div", { class: "row" }, el("span", { class: "grow" }, (Number(it.qty) > 1 ? it.qty + " × " : "") + it.name), el("span", {}, money(it.amount)))),
-        kv([["Products", money(m.product)], ["Delivery", money(m.delivery)], ["Wire relay", money(m.relay)], ["Tax", money(m.tax)], ["Discount", m.discount && Number(m.discount) ? "-" + money(m.discount) : ""], ["Tip", money(m.tip)],
-          ["Total", el("b", {}, money(o.total))], ["Paid by", x.payment], ["Coupon", x.coupon], ["Taken by", x.taken_by], ["Occasion", o.occasion]])),
-      ), el("div", { class: "pcol" },
-      driverChatBox(o), o.channel === "wire" && o.source === "hana" && wireBox(o),
-      sec("Buyer", c ? [el("div", { class: "row" }, el("b", { class: "grow" }, c.name || "No name"), B(`${c.orders} order${c.orders === 1 ? "" : "s"} · ${money(c.spent)}`, () => openCustomer(c.id), "s q")),
+        o.deliveries.filter(y => safeUrl(y.proof_url)).map(y => el("a", { class: "btn s q", href: y.proof_url, target: "_blank", rel: "noopener noreferrer" }, "Burq's delivery photo"))) : null;
+  const secBuyer = S("buyer", "customers", "Buyer", c ? [el("div", { class: "row" }, el("b", { class: "grow" }, c.name || "No name"), B(`${c.orders} order${c.orders === 1 ? "" : "s"} · ${money(c.spent)}`, () => openCustomer(c.id), "s q")),
         el("div", { class: "acts" }, c.phones.map(p => el("a", { class: "btn s q", href: "tel:" + p }, icon("phone", 15), " " + phoneNice(p))),
           c.phones.slice(0, 1).map(p => B([icon("chat", 15), " Text"], () => openChat(p), "s q")), c.emails.map(e => el("a", { class: "btn s q", href: "mailto:" + e }, e))), texts]
-        : el("small", {}, x.buyer || "No buyer details", x.wire_no ? " · wire order " + x.wire_no : "", o.channel === "walkin" ? " (walk-in sales have no customer record)" : "")),
-      o.channel !== "walkin" && o.channel !== "wire" && sec("Customer's tracking page", el("div", { class: "acts" }, B("Copy link", () => copyText(TRACK + o.token, "Tracking link"), "s q"),
+        : el("small", {}, x.buyer || "No buyer details", x.wire_no ? " · wire order " + x.wire_no : "", o.channel === "walkin" ? " (walk-in sales have no customer record)" : ""));
+  const secTrack = o.channel !== "walkin" && o.channel !== "wire" ? S("track", "messages", "Customer's tracking page", el("div", { class: "acts" }, B("Copy link", () => copyText(TRACK + o.token, "Tracking link"), "s q"),
         el("a", { class: "btn s q", href: TRACK + o.token, target: "_blank", rel: "noopener noreferrer" }, "Open"),
         o.source === "shopify" && /^\d+$/.test(o.ref || "") && el("a", { class: "btn s q", href: "https://admin.shopify.com/store/bloomingtreasure/orders/" + o.ref, target: "_blank", rel: "noopener noreferrer" }, "Open in Shopify")),
-        o.messages.length ? el("ul", { class: "tl" }, o.messages.map(g => el("li", {}, el("time", {}, fmtStamp(g.sent_at || g.send_after)), el("span", {}, MSG[g.template] || g.template, " · ", MSG_STATE[g.state] || g.state, g.channel ? " by " + g.channel : "")))) : null),
-      sec("Notes and history", drawer.note, el("div", { class: "acts" }, B("Add note", () => drawer.note.value.trim() && act(o, "note", { text: drawer.note.value.trim() }).then(() => { drawer.note.value = ""; }), "s")),
-        el("ul", { class: "tl" }, o.events.slice().reverse().map(e => el("li", {}, el("time", {}, fmtStamp(e.at)), el("span", {}, el("b", {}, EV[e.type] || e.type), e.note ? ": " + e.note : "", el("small", { class: "sub" }, " · " + [e.by, SRC[e.source] || e.source].filter(Boolean).join(", "))))))),
-      o.audit && o.audit.length ? sec("Who did what (owner only)", el("ul", { class: "tl" }, o.audit.map(a => el("li", {}, el("time", {}, fmtStamp(a.at)), el("span", {}, (a.actor || "Someone") + ": " + (ACT[a.action] || a.action)))))) : null))));
+        o.messages.length ? el("ul", { class: "tl" }, o.messages.map(g => el("li", {}, el("time", {}, fmtStamp(g.sent_at || g.send_after)), el("span", {}, MSG[g.template] || g.template, " · ", MSG_STATE[g.state] || g.state, g.channel ? " by " + g.channel : "")))) : null) : null;
+  // Notes and the history start closed. A note somebody typed is still seen without opening: it is on the closed bar.
+  const typed = o.events.filter(e => e.type === "note.added" && e.note), lastEv = o.events[o.events.length - 1];
+  const secNotes = fold("notes", "activity", "Notes and history",
+        typed.length ? `${typed.length} note${typed.length === 1 ? "" : "s"} · “${typed[typed.length - 1].note}”` : lastEv ? `${EV[lastEv.type] || lastEv.type} · ${fmtStamp(lastEv.at)}` : "",
+        drawer.note, el("div", { class: "acts" }, B("Add note", () => drawer.note.value.trim() && act(o, "note", { text: drawer.note.value.trim() }).then(() => { drawer.note.value = ""; }), "s")),
+        el("ul", { class: "tl" }, o.events.slice().reverse().map(e => el("li", {}, el("time", {}, fmtStamp(e.at)), el("span", {}, el("b", {}, EV[e.type] || e.type), e.note ? ": " + e.note : "", el("small", { class: "sub" }, " · " + [e.by, SRC[e.source] || e.source].filter(Boolean).join(", ")))))));
+  if (typed.length) secNotes.classList.add("has-note");
+  const secWho = o.audit && o.audit.length ? fold("who", "team", "Who did what", `owner only · ${o.audit.length} line${o.audit.length === 1 ? "" : "s"}`,
+        el("ul", { class: "tl" }, o.audit.map(a => el("li", {}, el("time", {}, fmtStamp(a.at)), el("span", {}, (a.actor || "Someone") + ": " + (ACT[a.action] || a.action)))))) : null;
+  drawerBox.replaceChildren(el("div", { class: "scrim", onclick: closeDrawer }), el("aside", { class: "drawer wide", role: "dialog", "aria-modal": "true", "aria-label": "Order " + ordNo(o.order) },
+    el("header", {}, el("div", { class: "row" }, el("h2", {}, plain(o.arrangement) || "Order"), el("button", { class: "x", type: "button", "aria-label": "Close", onclick: closeDrawer }, icon("close", 20))),
+      el("div", { class: "tags" }, chTag(o), stPill(o), o.fulfil === "pickup" && el("span", { class: "tag pk" }, "Pickup"), o.tone === "quiet" && el("span", { class: "tag q" }, "Sympathy: quiet wording"),
+        (o.problem || o.issue) && el("span", { class: "tag b" }, o.problem === "delayed" ? "Running late" : "Could not deliver"), x.hana_status === "Rejected" && el("span", { class: "tag b" }, "Rejected in Hana"),
+        el("span", { class: "sub" }, [ordNo(o.order), dayLabel(o.due_date), o.due_window].filter(Boolean).join(" · "))),
+      o.status !== "cancelled" && el("div", { class: "steps", title: ST[o.status] }, [0, 1, 2, 3, 4].map(i => el("span", { class: i <= rank ? "on" : "" }))),
+      moves.length ? el("div", { class: "acts" }, moves) : null),
+    el("div", { class: "body" },
+      el("div", { class: "pcol c1" }, pic, secTo, secPhotos),
+      el("div", { class: "pcol c2" }, secItems, secCard, secBanner, secDelivery),
+      el("div", { class: "pcol c3" }, driverChatBox(o), o.channel === "wire" && o.source === "hana" && wireBox(o), secBuyer, secTrack, secNotes, secWho))));
   if (mapNode) drawMap(mapNode, [...(dest && path.length ? [{ ...dest, label: "Address", cls: "stop" }] : []),
     ...(d && d.lat ? [{ lat: d.lat, lng: d.lng, label: (d.driver || "Driver").split(" ")[0] + " · " + fmtTime(d.located_at), cls: d.provider === "burq" ? "b" : "" }]
       : cpts.length ? [{ lat: cpts[cpts.length - 1][0], lng: cpts[cpts.length - 1][1], label: "Courier, last reading " + fmtTime(cpts[cpts.length - 1][2]), cls: "b" }] : [])], path);
