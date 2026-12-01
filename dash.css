@@ -561,3 +561,11 @@ h3.dayh{margin:14px 0 6px;border-radius:8px;border:1px solid var(--line)}
 .rgok,.rgbad{display:flex;flex-direction:column;gap:6px;padding:12px 14px;border-radius:12px;border:1px solid #BFE5CF;background:#E9F6EF}
 .rgbad{border-color:#F3C4BB;background:#FDEDEA}
 @media (max-width:1000px){.rg{grid-template-columns:1fr}}
+
+/* 2026-12-01: text can be selected and copied everywhere. The desktop app's window (pywebview) puts
+   "body{user-select:none}" on every page by default; this wins over it. Buttons and menus stay unselectable so a
+   double-click on one does not highlight its label. */
+html body{-webkit-user-select:text!important;user-select:text!important}
+button,select,summary,.rt-grip,.tabs,.nav{-webkit-user-select:none;user-select:none}
+.copymenu{position:fixed;z-index:9999;padding:9px 18px;border-radius:9px;border:1px solid var(--line);background:#fff;color:var(--ink);font:600 .9rem/1 inherit;box-shadow:0 8px 24px rgba(13,27,20,.18);cursor:pointer}
+.copymenu:hover{background:var(--cream)}

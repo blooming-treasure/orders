@@ -221,6 +221,17 @@ addEventListener("keydown", e => {
   if (e.key === "Escape") { const m = document.querySelector(".lightbox,.modal"); if (m) m.remove(); else if (route.order || route.customer) closeDrawer(); }
   if (e.key === "/" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); document.getElementById("find").focus(); }
 });
+// Copying text. The desktop app's window (pywebview) has no right-click menu of its own, so there a right-click on
+// selected text offers our own "Copy". In a normal browser the browser's own menu is left alone. Ctrl+C works everywhere.
+addEventListener("contextmenu", e => {
+  const old = document.getElementById("copymenu"); if (old) old.remove();
+  const s = String(getSelection() || "");
+  if (!window.pywebview || !s.trim() || /INPUT|TEXTAREA/.test(e.target.tagName)) return;
+  e.preventDefault();
+  const b = el("button", { id: "copymenu", class: "copymenu", style: `left:${Math.min(e.clientX, innerWidth - 96)}px;top:${Math.min(e.clientY, innerHeight - 48)}px`, onclick: () => { copyText(s, "Text"); b.remove(); } }, "Copy");
+  document.body.append(b);
+});
+addEventListener("pointerdown", e => { const m = document.getElementById("copymenu"); if (m && e.target !== m) m.remove(); }, true);
 addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.matches && e.target.matches("[role=button], tr[tabindex]")) { e.preventDefault(); e.target.click(); } });
 const typing = () => /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && document.activeElement.id !== "find";
 // What is on screen, as text: a refresh that brings nothing new must not redraw (a redraw under a finger stops the
