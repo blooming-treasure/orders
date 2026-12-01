@@ -630,3 +630,8 @@ details.fold>.in-fold{display:flex;flex-direction:column;gap:8px;padding:2px 13p
 .mk{position:relative;width:0;height:0}
 .mk .dot{position:absolute;left:0;top:0;transform:translate(-50%,-50%)}
 .mk .mlabel{position:absolute;left:0;bottom:11px;transform:translateX(-50%);white-space:nowrap}
+
+/* 2026-12-01 Google's map: its name bottom left, its copyright line bottom right (Google asks for both) */
+.map{position:relative}
+.gname{position:absolute;left:8px;bottom:5px;z-index:2;font:700 13px/1 Arial,Helvetica,sans-serif;color:#3C4043;letter-spacing:.1px;text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 2px #fff;pointer-events:none;user-select:none}
+.gcopy{position:absolute;right:0;bottom:0;z-index:2;background:rgba(255,255,255,.75);font:400 10px/1.5 Arial,Helvetica,sans-serif;color:#3C4043;padding:0 6px;pointer-events:none;border-top-left-radius:4px}

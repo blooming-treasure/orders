@@ -957,21 +957,90 @@ function tune(style) {
   });
   return style;
 }
+// Google's own road map (owner 2026-12-01: "use google maps view, the default one not satellite"): Google's Map Tiles
+// API, drawn by the same map library, so pins, labels and lines work as before. The map key ("Orders app map": Map
+// Tiles only, only from this app's two addresses, capped per day) is not in these public files: a signed-in owner or
+// staff page gets it from the database (dash_map). A "session" from Google lasts about two weeks and is kept in this
+// browser. This page sends no referrer anywhere; Google's map requests alone carry the site's address (never the
+// page's own link), because the key only works from this site. Anything goes wrong = the app's own light map.
+let gmap = null;      // { key, session } while Google's map is in use
+const G_TILES = "https://tile.googleapis.com/";
+const gFetch = (url, opt) => fetch(url, { referrerPolicy: "origin", ...opt });
+async function googleMap() {
+  try {
+    const r = await call("dash_map");
+    if (!r || !r.key) return null;
+    const tag = r.key.slice(-6);
+    let s = null; try { s = JSON.parse(localStorage.getItem("loop_gmap") || "null"); } catch (e) { /* none kept */ }
+    if (!s || s.k !== tag || !s.session || !(s.exp > Date.now() / 1000 + 3600)) {
+      const j = await gFetch(G_TILES + "v1/createSession?key=" + encodeURIComponent(r.key), { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mapType: "roadmap", language: "en-US", region: "US", scale: "scaleFactor2x", highDpi: true }) }).then(x => x.ok ? x.json() : null);
+      if (!j || !j.session) return null;
+      s = { k: tag, session: j.session, exp: +j.expiry || Date.now() / 1000 + 86400 };
+      try { localStorage.setItem("loop_gmap", JSON.stringify(s)); } catch (e) { /* private window */ }
+    }
+    return { key: r.key, session: s.session };
+  } catch (e) { return null; }
+}
+const gStyle = g => ({ version: 8, sources: { g: { type: "raster", tiles: [`gmap://v1/2dtiles/{z}/{x}/{y}?session=${encodeURIComponent(g.session)}&key=${encodeURIComponent(g.key)}`], tileSize: 256, maxzoom: 22 } },
+  layers: [{ id: "g", type: "raster", source: "g" }] });
+const ownStyle = () => fetch("https://tiles.openfreemap.org/styles/positron").then(r => r.json()).then(tune);
 function loadMapLib() {
   return mapLib = mapLib || Promise.all([
-    new Promise((ok, bad) => { const s = el("script", { src: "vendor/maplibre-gl.js" }); s.onload = ok; s.onerror = bad; document.head.append(el("link", { rel: "stylesheet", href: "vendor/maplibre-gl.css" }), s); }),
-    fetch("https://tiles.openfreemap.org/styles/positron").then(r => r.json()).then(tune).then(s => { mapStyle = s; })]);
+    new Promise((ok, bad) => { const s = el("script", { src: "vendor/maplibre-gl.js" }); s.onload = ok; s.onerror = bad; document.head.append(el("link", { rel: "stylesheet", href: "vendor/maplibre-gl.css" }), s); })
+      .then(() => maplibregl.addProtocol("gmap", async (req, stop) => {      // Google's map squares, fetched with the site's address attached
+        const r = await gFetch(G_TILES + req.url.slice(7), { signal: stop.signal });
+        if (!r.ok) { if ([400, 401, 403, 429].includes(r.status)) gmapFailed(); throw new Error("Google map square: HTTP " + r.status); }
+        return { data: await r.arrayBuffer() };
+      })),
+    googleMap().then(async g => { gmap = g; mapStyle = g ? gStyle(g) : await ownStyle(); })]);
+}
+// Google refused a map square (the day's cap is reached, the key or the kept session is no longer good): every map
+// on screen goes back to the app's own light map until the page is next opened.
+let gmapDown = false;
+async function gmapFailed() {
+  if (gmapDown) return; gmapDown = true; gmap = null;
+  try { localStorage.removeItem("loop_gmap"); } catch (e) { /* nothing kept */ }
+  try { mapStyle = await ownStyle(); } catch (e) { return; }
+  document.querySelectorAll(".map").forEach(node => { if (!node._map) return; try { node._map.remove(); } catch (e) { /* gone */ } node._map = null; node._fit = null; node.replaceChildren(); if (node._last) drawMap(node, ...node._last); });
+}
+// Google asks for its name on the map and its own copyright line for the part of the map on screen.
+function gCredit(node, m) {
+  const text = el("span", {}, "Map data \u00a9 Google");
+  node.append(el("div", { class: "gname", "aria-hidden": "true" }, "Google Maps"), el("div", { class: "gcopy" }, text));
+  let t; const ask_ = () => { clearTimeout(t); t = setTimeout(async () => {
+    if (!gmap || !node.isConnected) return;
+    try {
+      const b = m.getBounds(), q = new URLSearchParams({ session: gmap.session, key: gmap.key, zoom: String(Math.max(0, Math.min(22, Math.round(m.getZoom()) + 1))),
+        north: b.getNorth().toFixed(5), south: b.getSouth().toFixed(5), east: b.getEast().toFixed(5), west: b.getWest().toFixed(5) });
+      const j = await gFetch(G_TILES + "tile/v1/viewport?" + q).then(x => x.ok ? x.json() : null);
+      if (j && j.copyright) text.textContent = j.copyright;
+    } catch (e) { /* the line above stays */ }
+  }, 900); };
+  m.on("moveend", ask_); ask_();
 }
 // A map in `node` showing points [{lng, lat, label, cls}] and an optional trail [[lat, lng], …]. Call again to update.
 async function drawMap(node, points, trail) {
+  node._last = [points, trail];
   try { await loadMapLib(); } catch (e) { node.textContent = "The map could not load."; return; }
   if (!node.isConnected) return;
   let m = node._map;
   if (!m) {
-    m = node._map = new maplibregl.Map({ container: node, style: mapStyle, center: SHOP, zoom: 10.5, maxZoom: 17, attributionControl: { compact: true }, dragRotate: false, pitchWithRotate: false });
-    m._marks = []; await new Promise(ok => m.once("load", ok));
-    m.addSource("trail", { type: "geojson", data: { type: "Feature", geometry: { type: "LineString", coordinates: [] } } });
-    m.addLayer({ id: "trail", type: "line", source: "trail", paint: { "line-color": "#12B76A", "line-width": 4, "line-opacity": .9 }, layout: { "line-cap": "round", "line-join": "round" } });
+    if (node._making) return;      // a map is being made for this box: its first drawing uses node._last
+    node._making = true;
+    try {
+      const g = !!gmap;
+      m = new maplibregl.Map({ container: node, style: mapStyle, center: SHOP, zoom: 10.5, maxZoom: g ? 19 : 17, attributionControl: g ? false : { compact: true }, dragRotate: false, pitchWithRotate: false });
+      m._marks = []; await new Promise(ok => m.once("load", ok));
+      const round = { "line-cap": "round", "line-join": "round" };
+      m.addSource("trail", { type: "geojson", data: { type: "Feature", geometry: { type: "LineString", coordinates: [] } } });
+      // on Google's colourful map the line gets a white edge and a deeper green, so it reads as "the route"
+      if (g) m.addLayer({ id: "trail-edge", type: "line", source: "trail", paint: { "line-color": "#FFFFFF", "line-width": 8, "line-opacity": .95 }, layout: round });
+      m.addLayer({ id: "trail", type: "line", source: "trail", paint: { "line-color": g ? "#0A8F55" : "#12B76A", "line-width": g ? 5 : 4, "line-opacity": g ? 1 : .9 }, layout: round });
+      if (g) gCredit(node, m);
+      node._map = m;
+    } finally { node._making = false; }
+    [points, trail] = node._last;
   }
   m._marks.forEach(x => x.remove());
   const all = [{ lng: SHOP[0], lat: SHOP[1], label: "Shop", cls: "shop" }, ...points];
@@ -1419,7 +1488,9 @@ views.deliveries = { title: "Deliveries", mount(box) {
     burqDead(o) && el("span", { class: "tag b" }, "Courier cancelled"),
     o.delivery && o.delivery.provider === "burq" && el("small", {}, "Burq: " + (o.delivery.status || "").replace(/_/g, " ") + (o.delivery.eta && o.status === "out" ? " · arriving " + fmtTime(o.delivery.eta) : "")),
     isOwner() && o.courier_cost != null && el("small", {}, "Burq charged " + money(o.courier_cost / 100)),
-    canPlan(o) && el("div", { class: "acts" }, driverPick(o), burqLine(o, true)));
+    canPlan(o) && el("div", { class: "acts" }, driverPick(o), burqLine(o, true), shopHas(o) && B("Take it back", () => takeBack(o), "s q", { title: "Takes it off this driver's route. It waits for a driver again." })),
+    // on its way with a shop driver: the same two ways out (the "on its way" step is undone first)
+    o.status === "out" && shopHas(o) && el("div", { class: "acts" }, givePick(o), B("Take it back", () => takeBack(o), "s q", { title: "Undoes \"on its way\" and takes it off this driver's route. It waits for a driver again." })));
   const group = (title, list) => list.length ? el("section", { class: "col" }, el("h2", {}, title, el("span", {}, list.length)), list.map(row)) : null;
   const live = xs.filter(open_), none = live.filter(o => !o.delivery || burqDead(o));
   const mine = id => live.filter(o => o.delivery && o.delivery.provider === "own" && o.delivery.driver_id === id).sort((a, b) => (a.delivery.stop || 999) - (b.delivery.stop || 999));
@@ -1458,6 +1529,23 @@ async function takeBack(o) {
   await act(o, "unassign", {}, true);
   toast(`${label(o)} is back with the shop, waiting for a driver.`);
 }
+// A shop driver has this stop (not a Burq courier), and it is not finished.
+const shopHas = o => !!(o.delivery && o.delivery.provider === "own" && o.delivery.driver_id) && o.status !== "delivered" && o.status !== "cancelled";
+// Hand a stop to another shop driver (Deliveries screen). A stop already marked on its way goes back to "ready"
+// first, which also cancels an "on its way" message that has not gone out yet.
+async function giveTo(o, id) {
+  const to = home.drivers.find(x => x.id === id), from = ((o.delivery && o.delivery.driver) || "the driver").split(" ")[0], out = o.status === "out";
+  if (!to) return;
+  const name = to.name.split(" ")[0];
+  if (!await ask(`Give ${label(o)} to ${name} instead of ${from}?` + (out ? `
+
+It is marked on its way. That step is undone, an "on its way" message that has not gone out yet is cancelled, and ${name} starts it again in the driver app.` : ""), "Yes, give it to " + name)) { show(); return; }
+  if (out) { await act(o, "undo"); const now = home.orders.find(x => x.id === o.id); if (now && now.status === "out") return; }      // the undo was refused: leave it
+  await act(o, "assign", { driver_id: id }, true);
+  toast(`${label(o)} is with ${name} now.`);
+}
+const givePick = o => el("select", { class: "in", "aria-label": "Give " + ordNo(o.order) + " to another driver", disabled: busy, onclick: e => e.stopPropagation(), onchange: e => e.target.value && giveTo(o, e.target.value) },
+  el("option", { value: "" }, "Give it to another driver"), home.drivers.filter(x => x.id !== o.delivery.driver_id).map(x => el("option", { value: x.id }, x.name)));
 function burqLine(o, compact) {
   const b = o.burq, test = b && b.test ? el("span", { class: "tag w", title: "Test mode: no courier is booked and nothing is charged." }, "TEST") : null;
   if (!b || b.state === "failed" || (b.state === "booked" && b.test)) return el("span", { class: "acts" },
