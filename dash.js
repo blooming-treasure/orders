@@ -1423,10 +1423,17 @@ views.deliveries = { title: "Deliveries", mount(box) {
 } };
 
 // "Burq it": ask the shop PC for Burq's price, show it, book on one confirm. Nothing is booked without that confirm.
+// One question before anything is asked of Burq (owner, 2026-12-01): since the cheapest courier up to $18 is booked
+// by itself, a slip of the finger on "Burq it" would otherwise book a real courier. Says who and where it goes.
+async function burqAsk(o) {
+  const r = o.recipient, to = [r && r.name || o.for, r && [r.address, r.city, r.zip].filter(Boolean).join(", ")].filter(Boolean).join("\n");
+  if (await ask(`Send this order to Burq?\n\n${label(o)}` + (to ? `\n${to}` : "") + "\n\nThe cheapest courier is booked by itself if it costs $18 or less, and Burq charges the shop. Over $18 you see the prices first and choose.", "Yes, Burq it"))
+    act(o, "burq_quote", {}, true);
+}
 function burqLine(o, compact) {
   const b = o.burq, test = b && b.test ? el("span", { class: "tag w", title: "Test mode: no courier is booked and nothing is charged." }, "TEST") : null;
   if (!b || b.state === "failed" || (b.state === "booked" && b.test)) return el("span", { class: "acts" },
-    B("Burq it", () => act(o, "burq_quote", {}, true), compact ? "s" : "", { title: "Books the cheapest courier by itself when it costs $18 or less. Over $18 it shows the prices and waits for your OK." }), b && b.state === "failed" && el("small", { class: "tag b" }, b.error || "Burq request failed"),
+    B("Burq it", () => burqAsk(o), compact ? "s" : "", { title: "Books the cheapest courier by itself when it costs $18 or less. Over $18 it shows the prices and waits for your OK." }), b && b.state === "failed" && el("small", { class: "tag b" }, b.error || "Burq request failed"),
     b && b.state === "booked" && el("small", { class: "sub" }, "Test booking worked. No courier was booked."));
   if (b.state === "quote_wanted") return el("span", { class: "acts" }, el("small", {}, "Finding the cheapest courier…"), B("Cancel", () => act(o, "burq_cancel", {}, true), "q s"));
   if (b.state === "book_wanted") return el("small", {}, "Booking the courier…");
