@@ -617,3 +617,10 @@ details.fold>.in-fold{display:flex;flex-direction:column;gap:8px;padding:2px 13p
   .drawer.wide .body .sec.ph{order:1}
   .drawer.wide .body>.pcol.c3>*{order:2}
 }
+
+/* 2026-12-01: message bubbles (wire service, driver chat) overlapped on the iPhone: inside the scrolling box they
+   were allowed to shrink below their own text. A bubble now always keeps its full height, and long words wrap.
+   In the one-column popup the whole thread shows (no small scrolling box inside the scrolling popup). */
+.wms>.wm,.wm{flex:none}
+.wm span,.wm b{overflow-wrap:anywhere}
+@media (max-width:1099px){.wms{max-height:none;overflow:visible}}
