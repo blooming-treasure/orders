@@ -1838,8 +1838,11 @@ function drawDrawer() {
         canPlan(o) && el("div", { class: "acts" }, d && d.provider === "own" && el("small", { class: "sub" }, "Give it to someone else:"), driverPick(o)),
         d && d.provider === "own" && d.driver_id && ["received", "preparing", "ready", "out"].includes(o.status) && el("div", { class: "acts" },
           B("Take it back from " + (d.driver || "the driver").split(" ")[0], () => takeBack(o), "s q", { title: "Removes the driver. If it is marked on its way, that step is undone first." })),
-        canPlan(o) && burqLine(o), mapNode, routeNote,
+        canPlan(o) && burqLine(o), !mapNode && routeNote,
         o.deliveries.filter(y => safeUrl(y.proof_url)).map(y => el("a", { class: "btn s q", href: y.proof_url, target: "_blank", rel: "noopener noreferrer" }, "Burq's delivery photo"))) : null;
+  // The map has its own box (owner 2026-12-01: on a PC it sits in the left column under Photos and videos; in one
+  // column it follows the Delivery box). "Live map" while a driver or courier is on the way with a position.
+  const secMap = mapNode ? S("map", "pin", o.status === "out" && d && d.lat ? "Live map" : "Delivery route", mapNode, routeNote) : null;
   const secBuyer = S("buyer", "customers", "Buyer", c ? [el("div", { class: "row" }, el("b", { class: "grow" }, c.name || "No name"), B(`${c.orders} order${c.orders === 1 ? "" : "s"} · ${money(c.spent)}`, () => openCustomer(c.id), "s q")),
         el("div", { class: "acts" }, c.phones.map(p => el("a", { class: "btn s q", href: "tel:" + p }, icon("phone", 15), " " + phoneNice(p))),
           c.phones.slice(0, 1).map(p => B([icon("chat", 15), " Text"], () => openChat(p), "s q")), c.emails.map(e => el("a", { class: "btn s q", href: "mailto:" + e }, e))), texts]
@@ -1865,7 +1868,7 @@ function drawDrawer() {
       o.status !== "cancelled" && el("div", { class: "steps", title: ST[o.status] }, [0, 1, 2, 3, 4].map(i => el("span", { class: i <= rank ? "on" : "" }))),
       moves.length ? el("div", { class: "acts" }, moves) : null),
     el("div", { class: "body" },
-      el("div", { class: "pcol c1" }, pic, secTo, secPhotos),
+      el("div", { class: "pcol c1" }, pic, secTo, secPhotos, secMap),
       el("div", { class: "pcol c2" }, secItems, secCard, secBanner, secDelivery),
       el("div", { class: "pcol c3" }, driverChatBox(o), o.channel === "wire" && o.source === "hana" && wireBox(o), secBuyer, secTrack, secNotes, secWho))));
   if (mapNode) drawMap(mapNode, [...(dest && path.length ? [{ ...dest, label: "Address", cls: "stop" }] : []),
