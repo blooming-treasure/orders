@@ -214,7 +214,24 @@ async function start() {
   try { await refresh(await early); } catch (e) { return home || gate("offline"); }
   mounted = ""; shell(); show();
 }
+// One step back, for the swipe from the left edge in the iPhone app: close whatever is open on top, else the screen
+// before. `trail` = the screens walked through in this visit, so it knows whether there is one to go back to.
+const trail = [];
+function noteHash() { const h = location.hash; if (!h.startsWith("#/")) return;
+  if (trail.length > 1 && trail[trail.length - 2] === h) trail.pop(); else if (trail[trail.length - 1] !== h) trail.push(h); }
+function goBack() {
+  const m = [...document.querySelectorAll(".lightbox,.modal")].pop();
+  if (m) return m.remove();                                                        // a photo or a question box
+  const more = document.querySelector(".morebtn");
+  if (more && more.parentElement.classList.contains("open")) return more.parentElement.classList.remove("open");      // the More sheet
+  if (document.body.classList.contains("studio-on")) return hideStudio();
+  if (route.order || route.customer) return closeDrawer();                         // an open order or customer
+  if (route.view === "chat" && PHONE.matches && X.phone) { X.phone = ""; X.thread = null; X.files = []; return show(); }      // a conversation -> all texts
+  if (trail.length > 1) return history.back();                                     // the screen before
+  if (route.view !== "today") go("today");
+}
 addEventListener("hashchange", () => { if (/^#(k=|[\w-]{20,}$)/.test(location.hash)) return start();   // a personal link opened in a tab that is already open
+  noteHash();
   if (!/\/[oc]\//.test(location.hash)) drawer.pushed = false;
   if (home) { if (!location.hash.includes("/o/")) detail = null; if (!location.hash.includes("/c/")) cust = null; show(); } });
 addEventListener("keydown", e => {
@@ -2252,4 +2269,5 @@ function systemBox() {
     el("div", { class: "row" }, el("span", { class: "grow" }, "This device"), el("span", { class: "sub" }, deviceLabel())),
     el("div", { class: "acts" }, B("Close", e => e.target.closest(".modal").remove(), "p")));
 }
+noteHash(); swipeBack(goBack);
 start();
