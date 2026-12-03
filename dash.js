@@ -432,6 +432,27 @@ async function loadThread() {
   const t = await call("dash_chat", { p_phone: X.phone });
   if (t.phone === X.phone) { X.thread = t; if (route.view === "chat") views.chat.update(); }
 }
+// Text somebody who has never texted the shop and has no order: allowed only when they ASKED to be texted (the tick),
+// which the database records with who ticked it (dash_chat_invite). Their first text ends with the STOP line.
+function newText() {
+  const tel = el("input", { class: "in", type: "tel", inputmode: "tel", autocomplete: "off", placeholder: "Mobile number, e.g. 443 555 0123", "aria-label": "Mobile number" });
+  const name = el("input", { class: "in", autocomplete: "off", placeholder: "Their name (optional)", "aria-label": "Their name" });
+  const ok = el("input", { type: "checkbox", id: "nt-ok" });
+  const start = async () => {
+    const ph = usPhone(tel.value);
+    if (!ph) { tel.focus(); return toast("Type the 10-digit mobile number", true); }
+    if (!ok.checked) return toast("Tick the box first: only text someone who asked you to", true);
+    try { await call("dash_chat_invite", { p_phone: ph, p_name: name.value.trim() }); m.remove(); openChat(ph); } catch (e) { toast(e.message, true); }
+  };
+  const m = modal("Text a new number",
+    el("p", { class: "sub", style: "margin:0 0 12px" }, "For someone who is not in the system yet: for example a caller who wants to send you a photo of what to make."),
+    el("div", { style: "display:grid;gap:10px" }, tel, name,
+      el("label", { for: "nt-ok", style: "display:flex;gap:10px;align-items:flex-start;line-height:1.35;cursor:pointer" }, ok, el("span", {}, "They asked me to text them at this number")),
+      el("small", { class: "sub" }, "Their first text ends with “Reply STOP to opt out.” Order updates and offers are not switched on by this.")),
+    el("div", { class: "acts", style: "margin-top:14px" }, B("Start texting", start, "p"), B("Cancel", () => m.remove(), "q")));
+  tel.addEventListener("keydown", e => { if (e.key === "Enter") start(); });
+  tel.focus();
+}
 function openChat(phone) {
   X.phone = phone; X.thread = null; X.files = [];
   if (route.view === "chat" && !route.order && !route.customer) { views.chat.update(); loadThread().catch(e => toast(e.message, true)); } else go("chat");
@@ -451,7 +472,8 @@ views.chat = { title: "Texts", mount(box) {
   this.bar = el("div", { class: "composer" }, this.chosen, el("div", { class: "row" }, el("button", { class: "btn q picbtn", type: "button", title: "Add up to 5 pictures", "aria-label": "Add pictures", onclick: () => this.photos.click() }, icon("camera", 16), el("span", {}, " Picture")), this.text, this.sendBtn), this.photos);
   const openNum = () => { const d = num.value.replace(/\D/g, "").replace(/^1(?=\d{10}$)/, ""); if (d.length !== 10) return toast("Type the 10-digit mobile number", true); num.value = ""; openChat("+1" + d); };
   const num = el("input", { class: "in grow", type: "tel", placeholder: "Text a number, e.g. 443 555 0123", "aria-label": "Mobile number to text", onkeydown: e => e.key === "Enter" && openNum() });
-  this.h1 = el("h1", {}, "Texts");
+  // "+ New text": a number that is not in the system yet, e.g. a caller who wants to send a photo of what to make (owner 2026-12-03)
+  this.h1 = el("div", { class: "headline" }, el("h1", {}, "Texts"), el("button", { class: "btn p", type: "button", "aria-label": "Text a new number", onclick: newText }, "+ New text"));
   this.box = el("div", { class: "chat" }, el("div", { class: "tcol" }, el("div", { class: "row numrow" }, num, el("button", { class: "btn q", type: "button", onclick: openNum }, "Open")), this.list), el("div", { class: "pane" }, this.head, this.msgs, this.bar));
   box.append(this.h1, this.note, this.box);
   if (X.phone) loadThread().catch(e => toast(e.message, true));
