@@ -1864,7 +1864,10 @@ function drawDrawer() {
         el("div", { class: "acts" }, c.phones.map(p => el("a", { class: "btn s q", href: "tel:" + p }, icon("phone", 15), " " + phoneNice(p))),
           c.phones.slice(0, 1).map(p => B([icon("chat", 15), " Text"], () => openChat(p), "s q")), c.emails.map(e => el("a", { class: "btn s q", href: "mailto:" + e }, e))), texts]
         : el("small", {}, x.buyer || "No buyer details", x.wire_no ? " · wire order " + x.wire_no : "", o.channel === "walkin" ? " (walk-in sales have no customer record)" : ""));
-  const secTrack = o.channel !== "walkin" && o.channel !== "wire" ? S("track", "messages", "Customer's tracking page", el("div", { class: "acts" }, B("Copy link", () => copyText(TRACK + o.token, "Tracking link"), "s q"),
+  const secTrack = o.channel !== "walkin" && o.channel !== "wire" ? S("track", "messages", "Customer's tracking page",
+      // the very link the customer gets in the email / text, written out so it can be read, selected and checked (owner 2026-12-03)
+      el("a", { class: "tlink", href: TRACK + o.token, target: "_blank", rel: "noopener noreferrer", title: "The link the customer gets" }, (TRACK + o.token).replace("https://", "")),
+      el("div", { class: "acts" }, B("Copy link", () => copyText(TRACK + o.token, "Tracking link"), "s q"),
         el("a", { class: "btn s q", href: TRACK + o.token, target: "_blank", rel: "noopener noreferrer" }, "Open"),
         o.source === "shopify" && /^\d+$/.test(o.ref || "") && el("a", { class: "btn s q", href: "https://admin.shopify.com/store/bloomingtreasure/orders/" + o.ref, target: "_blank", rel: "noopener noreferrer" }, "Open in Shopify")),
         o.messages.length ? el("ul", { class: "tl" }, o.messages.map(g => el("li", {}, el("time", {}, fmtStamp(g.sent_at || g.send_after)), el("span", {}, MSG[g.template] || g.template, " · ", MSG_STATE[g.state] || g.state, g.channel ? " by " + g.channel : "")))) : null) : null;
