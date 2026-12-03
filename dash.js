@@ -1558,8 +1558,8 @@ views.register = { title: "Register", icon: "register", mount(box) {
 } };
 
 views.deliveries = { title: "Deliveries", mount(box) {
-  this.ctl = el("div", { class: "row" }); this.map = el("div", { class: "map big" }); this.out = el("div", { class: "view", style: "padding:0" }); this.who = el("div", { class: "plan" }); this.key = el("div", { class: "mapkey" });
-  box.append(el("h1", {}, "Deliveries"), this.ctl, el("div", { class: "grid2 dlv" }, this.out, el("div", { class: "card" }, el("h2", {}, "Routes and where everyone is right now"), this.map, this.key, this.who)));
+  this.ctl = el("div", { class: "row" }); this.map = el("div", { class: "map big" }); this.out = el("div", { class: "view", style: "padding:0" }); this.who = el("div", { class: "plan" }); this.key = el("div", { class: "mapkey" }); this.prog = el("div", { class: "dprogs" });
+  box.append(el("h1", {}, "Deliveries"), this.ctl, this.prog, el("div", { class: "grid2 dlv" }, this.out, el("div", { class: "card" }, el("h2", {}, "Routes and where everyone is right now"), this.map, this.key, this.who)));
 }, update() {
   loadGeo();
   this.who.replaceChildren(...(isOwner() ? [driversNow(this.map)].flat(2).filter(Boolean) : []));
@@ -1596,7 +1596,7 @@ views.deliveries = { title: "Deliveries", mount(box) {
   const own = o => o.delivery && o.delivery.provider === "own" && o.delivery.driver_id ? o.delivery.driver_id : null, first = o => (who(o) || ordNo(o.order)).split(" ")[0];
   const routeOf = id => { const all = xs.filter(o => own(o) === id);
     return [...all.filter(o => o.status === "delivered").sort((a, b) => String(a.delivered_at || "").localeCompare(String(b.delivered_at || ""))), ...all.filter(open_).sort((a, b) => (a.delivery.stop || 999) - (b.delivery.stop || 999))]; };
-  const lines = [], num = {}, keys = [];
+  const lines = [], num = {}, keys = [], progs = [];
   for (const d of home.drivers) {
     const c = driverColor(d.id), planning = D.plan.driver === d.id && planned.length, stops = routeOf(d.id);
     stops.forEach((o, i) => { num[o.id] = i + 1; });
@@ -1605,7 +1605,26 @@ views.deliveries = { title: "Deliveries", mount(box) {
       lines.push({ pts: rd || [[SHOP_AT.lat, SHOP_AT.lng], ...stops.filter(stopAt).map(o => [stopAt(o).lat, stopAt(o).lng])], color: c }); }
     if (stops.length || planning) { const done = stops.filter(o => o.status === "delivered").length;
       keys.push(el("span", {}, el("i", { class: "ln", style: "background:" + c }), `${d.name.split(" ")[0]}: ${planning ? "route being planned" : `${done} of ${stops.length} delivered`}`)); }
+    // One line per driver above the map (owner, 2026-12-03: "Rohit: stop 2 of 3, next about 1:35pm"): which stop he is
+    // on, a bar with one piece per stop, and a red line if a timed stop will be late or one could not be delivered.
+    if (stops.length) {
+      const n = stops.length, done = stops.filter(o => o.status === "delivered"), left = stops.filter(open_), failed = left.filter(o => o.problem === "failed");
+      const out = left.find(o => o.status === "out" && o.problem !== "failed"), nxt = out || left.find(o => o.problem !== "failed");
+      const soon = o => o.delivery && o.delivery.eta && new Date(o.delivery.eta).getTime() > Date.now() - 5 * 60000 ? ", about " + fmtTime(o.delivery.eta) : "";
+      const lastAt = done.length ? done[done.length - 1].delivered_at : null;
+      const text = out ? `Stop ${stops.indexOf(out) + 1} of ${n}: on the way to ${first(out)}${soon(out)}`
+        : nxt ? (done.length ? `${done.length} of ${n} delivered · next: ${first(nxt)}${soon(nxt)}` : `Not started · ${n} stop${n === 1 ? "" : "s"}, first: ${first(nxt)}`)
+        : (failed.length ? `${done.length} of ${n} delivered` : n === 1 ? "Delivered" : `All ${n} delivered`) + (lastAt ? ` · last at ${fmtTime(lastAt)}` : "");
+      const late = left.map(o => lateFor(o) && `${first(o)}: ${lateFor(o)}`).find(Boolean);
+      const warn = [failed.length && `${failed.length} could not be delivered (${failed.map(first).join(", ")})`, late].filter(Boolean).join(" · ");
+      const go = nxt || failed[0] || stops[n - 1];
+      progs.push(el("button", { class: "dprog" + (warn ? " w" : ""), type: "button", "aria-label": `${d.name}: ${text}${warn ? ". " + warn : ""}. Open that order`, onclick: () => openOrder(go.id) },
+        el("span", { class: "dp-top" }, el("i", { class: "dp-dot", style: "background:" + c }), el("b", {}, d.name.split(" ")[0]), el("span", {}, text)),
+        el("span", { class: "dp-bar", "aria-hidden": "true" }, stops.map(o => el("i", { class: o.status === "delivered" ? "done" : o.problem === "failed" ? "bad" : o === out ? "now" : "", style: o === out ? "background:" + c : null }))),
+        warn && el("small", { class: "rt-late" }, warn)));
+    }
   }
+  this.prog.replaceChildren(...progs);
   const ring = o => own(o) ? driverColor(own(o)) : burqLive(o) ? "#2a78d6" : "#4F5E57";
   const pinName = o => { const k = planned.length && n(o.id) ? n(o.id) : num[o.id]; return (k ? k + " · " : "") + first(o); };
   const stopsOn = xs.filter(o => o.recipient && o.recipient.lat);
