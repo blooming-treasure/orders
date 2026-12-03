@@ -676,3 +676,17 @@ details.fold>.in-fold{display:flex;flex-direction:column;gap:8px;padding:2px 13p
 @keyframes adgrow{from{transform:scaleX(0)}}
 @keyframes adrise{from{transform:scaleY(0)}}
 @keyframes addraw{from{stroke-dashoffset:1}}
+
+/* ---- Deliveries map (2026-12-03): bigger, each driver's route in his colour, finished stops as green ticked pins */
+.map.big{height:clamp(340px,62vh,660px)}
+@media (min-width:1100px){.grid2.dlv{grid-template-columns:minmax(330px,5fr) 7fr}}
+.dot.stop{border-color:#4F5E57}
+.dot.done{background:var(--green);width:18px;height:18px;display:grid;place-items:center;color:#fff;font-size:11px;font-weight:800;line-height:1;border-width:2px}
+.mk.under{z-index:0}.mk.under .mlabel{background:#fff;color:var(--ink);opacity:.92}
+.mapkey{display:flex;gap:6px 14px;flex-wrap:wrap;font-size:.82rem;color:var(--mute);margin:10px 0 2px}
+.mapkey span{display:inline-flex;align-items:center;gap:6px}
+.mapkey i{display:inline-block;flex:none;font-style:normal}
+.mapkey i.ln{width:22px;height:5px;border-radius:3px}
+.mapkey i.pin{width:13px;height:13px;border-radius:50%;background:#fff;border:3px solid #4F5E57;box-sizing:border-box}
+.mapkey i.pin.done{background:var(--green);border:0;color:#fff;font-size:11px;font-weight:800;display:grid;place-items:center;width:16px;height:16px}
+.mapkey i.pin.b{background:#2a78d6;border-color:#fff;box-shadow:0 0 0 1px rgba(13,27,20,.25)}

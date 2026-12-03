@@ -1083,9 +1083,12 @@ function gCredit(node, m) {
   }, 900); };
   m.on("moveend", ask_); ask_();
 }
-// A map in `node` showing points [{lng, lat, label, cls}] and an optional trail [[lat, lng], …]. Call again to update.
-async function drawMap(node, points, trail) {
-  node._last = [points, trail];
+// A map in `node` showing points [{lng, lat, label, cls, color}] and lines: either one trail [[lat, lng], …] or
+// several [{pts: [[lat, lng], …], color}], each in its own colour. opt = {pad, maxZoom} for the first fit. Call again to update.
+const mapLines = trail => !trail || !trail.length ? [] : Array.isArray(trail[0]) ? [{ pts: trail }] : trail.filter(l => l && l.pts && l.pts.length > 1);
+const lineData = lines => ({ type: "FeatureCollection", features: lines.map(l => ({ type: "Feature", properties: l.color ? { color: l.color } : {}, geometry: { type: "LineString", coordinates: l.pts.map(t => [t[1], t[0]]) } })) });
+async function drawMap(node, points, trail, opt) {
+  node._last = [points, trail, opt];
   try { await loadMapLib(); } catch (e) { node.textContent = "The map could not load."; return; }
   if (!node.isConnected) return;
   let m = node._map;
@@ -1097,26 +1100,48 @@ async function drawMap(node, points, trail) {
       m = new maplibregl.Map({ container: node, style: mapStyle, center: SHOP, zoom: 10.5, maxZoom: g ? 19 : 17, attributionControl: g ? false : { compact: true }, dragRotate: false, pitchWithRotate: false });
       m._marks = []; await new Promise(ok => m.once("load", ok));
       const round = { "line-cap": "round", "line-join": "round" };
-      m.addSource("trail", { type: "geojson", data: { type: "Feature", geometry: { type: "LineString", coordinates: [] } } });
+      m.addSource("trail", { type: "geojson", data: lineData([]) });
       // on Google's colourful map the line gets a white edge and a deeper green, so it reads as "the route"
       if (g) m.addLayer({ id: "trail-edge", type: "line", source: "trail", paint: { "line-color": "#FFFFFF", "line-width": 8, "line-opacity": .95 }, layout: round });
-      m.addLayer({ id: "trail", type: "line", source: "trail", paint: { "line-color": g ? "#0A8F55" : "#12B76A", "line-width": g ? 5 : 4, "line-opacity": g ? 1 : .9 }, layout: round });
+      m.addLayer({ id: "trail", type: "line", source: "trail", paint: { "line-color": ["coalesce", ["get", "color"], g ? "#0A8F55" : "#12B76A"], "line-width": g ? 5 : 4, "line-opacity": g ? 1 : .9 }, layout: round });
       if (g) gCredit(node, m);
       node._map = m;
     } finally { node._making = false; }
-    [points, trail] = node._last;
+    [points, trail, opt] = node._last;
   }
   m._marks.forEach(x => x.remove());
   const all = [{ lng: SHOP[0], lat: SHOP[1], label: "Shop", cls: "shop" }, ...points];
-  m._marks = all.map(p => new maplibregl.Marker({ element: el("div", { class: "mk" }, el("div", { class: "mlabel" }, p.label), el("div", { class: "dot " + (p.cls || "") })) }).setLngLat([p.lng, p.lat]).addTo(m));
-  const line = (trail || []).map(t => [t[1], t[0]]);
-  if (m.getSource("trail")) m.getSource("trail").setData({ type: "Feature", geometry: { type: "LineString", coordinates: line } });
-  const key = JSON.stringify([points.length, line.length > 0]);
-  if (node._fit !== key && (points.length || line.length)) { node._fit = key; const b = new maplibregl.LngLatBounds(); [...all.map(p => [p.lng, p.lat]), ...line].forEach(c => b.extend(c)); m.fitBounds(b, { padding: 50, maxZoom: 14, duration: 0 }); }
+  // a pin in someone's colour: a stop still to do wears it as its ring, a driver as his dot; a finished stop is green with a tick
+  m._marks = all.map(p => new maplibregl.Marker({ element: el("div", { class: "mk" + (p.cls === "done" ? " under" : "") }, el("div", { class: "mlabel" }, p.label),
+    el("div", { class: "dot " + (p.cls || ""), style: p.color && p.cls !== "done" ? (p.cls === "stop" ? "border-color:" : "background:") + p.color : null }, p.cls === "done" ? "✓" : null)) }).setLngLat([p.lng, p.lat]).addTo(m));
+  const lines = mapLines(trail), line = lines.flatMap(l => l.pts.map(t => [t[1], t[0]]));
+  if (m.getSource("trail")) m.getSource("trail").setData(lineData(lines));
+  const key = JSON.stringify([points.length, lines.length]);
+  if (node._fit !== key && (points.length || line.length)) { node._fit = key; const b = new maplibregl.LngLatBounds(); [...all.map(p => [p.lng, p.lat]), ...line].forEach(c => b.extend(c));
+    m.fitBounds(b, { padding: (opt && opt.pad) || 50, maxZoom: (opt && opt.maxZoom) || 14, duration: 0 }); }
+}
+// ---- Each shop driver's whole route for the day on the Deliveries map (owner 2026-12-03): one line per driver in his
+// own colour, from the shop through every stop he has: the ones he has finished (in the order he finished them), then
+// the ones still to do (in stop order). None of the colours is green (= delivered) or blue (= a Burq courier).
+const DRV_COLORS = ["#6250d6", "#E8590C", "#C2255C", "#0C8599", "#7A5548"];
+const driverColor = id => DRV_COLORS[Math.max(0, home.drivers.map(d => d.id).sort().indexOf(id)) % DRV_COLORS.length];
+// The line follows the roads once Google has answered for exactly these stops in this order (the planner's own road
+// call, so the same hourly cap); straight lines until then, and whenever Google is off. Asked again only when the
+// list or its order changes, and at most once every 20 seconds per driver.
+const RT = {};
+function driverRoad(who_, stops) {
+  const key = stops.map(o => o.id).join(","), c = RT[who_];
+  if (c && c.key === key) return c.road;
+  if (c && Date.now() - c.at < 20000) return null;
+  RT[who_] = { key, road: null, at: Date.now() };
+  if (stops.length && stops.length <= 25) call("dash_route_plan", { p_orders: stops.map(o => o.id), p_optimize: false }).then(r => {
+    const road = r && !r.off && roadLine(r.lines); if (!road || RT[who_].key !== key) return;
+    RT[who_].road = road; if (route.view === "deliveries" && !typing()) views.deliveries.update(); }).catch(() => {});
+  return null;
 }
 const freshPos = d => d.pos && Date.now() - new Date(d.pos.at) < 20 * 60000;      // a pin only for a position under 20 minutes old
 const livePoints = () => [
-  ...home.drivers.filter(freshPos).map(d => ({ ...d.pos, label: d.name.split(" ")[0] + " · " + fmtTime(d.pos.at) })),
+  ...home.drivers.filter(freshPos).map(d => ({ ...d.pos, label: d.name.split(" ")[0] + " · " + fmtTime(d.pos.at), color: driverColor(d.id) })),
   ...home.orders.filter(o => o.status === "out" && o.delivery && o.delivery.provider === "burq" && o.delivery.lat).map(o => ({ lat: o.delivery.lat, lng: o.delivery.lng, label: "Burq · " + (who(o) || ordNo(o.order)), cls: "b" }))];
 function driverPick(o) {
   const d = o.delivery;
@@ -1533,9 +1558,8 @@ views.register = { title: "Register", icon: "register", mount(box) {
 } };
 
 views.deliveries = { title: "Deliveries", mount(box) {
-  this.ctl = el("div", { class: "row" }); this.map = el("div", { class: "map" }); this.out = el("div", { class: "view", style: "padding:0" }); this.who = el("div", { class: "plan" });
-  box.append(el("h1", {}, "Deliveries"), this.ctl, el("div", { class: "grid2" }, this.out, el("div", { class: "card" }, el("h2", {}, "Where everyone is right now"), this.map,
-    el("p", { class: "sub" }, "Green = a shop driver. Blue = a Burq courier with the flowers. White = a stop still to do."), this.who)));
+  this.ctl = el("div", { class: "row" }); this.map = el("div", { class: "map big" }); this.out = el("div", { class: "view", style: "padding:0" }); this.who = el("div", { class: "plan" }); this.key = el("div", { class: "mapkey" });
+  box.append(el("h1", {}, "Deliveries"), this.ctl, el("div", { class: "grid2 dlv" }, this.out, el("div", { class: "card" }, el("h2", {}, "Routes and where everyone is right now"), this.map, this.key, this.who)));
 }, update() {
   loadGeo();
   this.who.replaceChildren(...(isOwner() ? [driversNow(this.map)].flat(2).filter(Boolean) : []));
@@ -1567,8 +1591,29 @@ views.deliveries = { title: "Deliveries", mount(box) {
   const path = planned.map(id => live.find(o => o.id === id)).filter(o => o && stopAt(o)).map(o => [stopAt(o).lat, stopAt(o).lng]);
   // Along the real roads once Google has answered for exactly these stops in this order; straight lines until then.
   const lg = D.plan.legs, road = planned.length && lg && lg.road && lg.key === planned.join(",") ? lg.road : null;
-  drawMap(this.map, [...livePoints(), ...live.filter(o => o.recipient && o.recipient.lat).map(o => ({ lat: o.recipient.lat, lng: o.recipient.lng, label: (n(o.id) ? n(o.id) + " · " : "") + (who(o) || ordNo(o.order)).split(" ")[0], cls: "stop" }))],
-    road || (path.length ? [[SHOP_AT.lat, SHOP_AT.lng], ...path] : null));
+  // Every shop driver with stops this day gets his whole route as a line in his colour; a route being planned for a
+  // driver is drawn in place of his line. Finished stops stay on the map as green pins with a tick.
+  const own = o => o.delivery && o.delivery.provider === "own" && o.delivery.driver_id ? o.delivery.driver_id : null, first = o => (who(o) || ordNo(o.order)).split(" ")[0];
+  const routeOf = id => { const all = xs.filter(o => own(o) === id);
+    return [...all.filter(o => o.status === "delivered").sort((a, b) => String(a.delivered_at || "").localeCompare(String(b.delivered_at || ""))), ...all.filter(open_).sort((a, b) => (a.delivery.stop || 999) - (b.delivery.stop || 999))]; };
+  const lines = [], num = {}, keys = [];
+  for (const d of home.drivers) {
+    const c = driverColor(d.id), planning = D.plan.driver === d.id && planned.length, stops = routeOf(d.id);
+    stops.forEach((o, i) => { num[o.id] = i + 1; });
+    if (planning) { const pts = road || (path.length ? [[SHOP_AT.lat, SHOP_AT.lng], ...path] : []); if (pts.length > 1) lines.push({ pts, color: c }); }
+    else if (stops.length) { const rd = driverRoad(d.id + "|" + D.day, stops.filter(o => o.recipient && o.recipient.address));
+      lines.push({ pts: rd || [[SHOP_AT.lat, SHOP_AT.lng], ...stops.filter(stopAt).map(o => [stopAt(o).lat, stopAt(o).lng])], color: c }); }
+    if (stops.length || planning) { const done = stops.filter(o => o.status === "delivered").length;
+      keys.push(el("span", {}, el("i", { class: "ln", style: "background:" + c }), `${d.name.split(" ")[0]}: ${planning ? "route being planned" : `${done} of ${stops.length} delivered`}`)); }
+  }
+  const ring = o => own(o) ? driverColor(own(o)) : burqLive(o) ? "#2a78d6" : "#4F5E57";
+  const pinName = o => { const k = planned.length && n(o.id) ? n(o.id) : num[o.id]; return (k ? k + " · " : "") + first(o); };
+  const stopsOn = xs.filter(o => o.recipient && o.recipient.lat);
+  this.key.replaceChildren(...keys, el("span", {}, el("i", { class: "pin done" }, "✓"), "Delivered"), el("span", {}, el("i", { class: "pin" }), "Still to do (ring = whose stop)"),
+    el("span", {}, el("i", { class: "pin b" }), "Burq courier"), !keys.length && el("span", { class: "sub" }, "A driver's route shows here as a coloured line once he has stops."));
+  drawMap(this.map, [...stopsOn.filter(o => o.status === "delivered").map(o => ({ lat: o.recipient.lat, lng: o.recipient.lng, label: pinName(o), cls: "done" })),
+    ...stopsOn.filter(open_).map(o => ({ lat: o.recipient.lat, lng: o.recipient.lng, label: pinName(o), cls: "stop", color: ring(o) })), ...livePoints()],
+    lines, { pad: 70, maxZoom: 13 });
 } };
 
 // "Burq it": ask the shop PC for Burq's price, show it, book on one confirm. Nothing is booked without that confirm.
