@@ -32,7 +32,32 @@ const B = (label, fn, cls = "", more = {}) => el("button", { class: "btn " + cls
 const chipRow = (opts, get, set) => el("div", { class: "chips" }, opts.map(([v, label]) => el("button", { class: "chip", type: "button", "aria-pressed": String(get() === v), onclick: () => { set(v); show(); } }, label)));
 const select = (opts, value, on, label) => el("select", { class: "in", "aria-label": label, onchange: e => on(e.target.value) }, opts.map(([v, t]) => el("option", { value: v, selected: v === value }, t)));
 const dayLabel = iso => !iso ? "No date" : iso === home.today ? "Today" : iso === addDays(home.today, 1) ? "Tomorrow" : iso === addDays(home.today, -1) ? "Yesterday" : fmtDate(iso);
-const chTag = o => el("span", { class: "tag " + o.channel }, CH[o.channel] || o.channel);
+// Where an order came from (Ads Analytics, owner 2026-12-03): one short word per order, drawn as a small mark right
+// after the order type. [mark, full name, group]; no mark = the order type already says it. Groups: paid ads, found us
+// online for free, the shop's own (phone, counter, word of mouth), wire services.
+const CAME = { gads: ["Ad", "Google Ads", "paid"], meta_ads: ["IG Ad", "Instagram / Facebook ad", "paid"], ai_ads: ["AI Ad", "ChatGPT ad", "paid"],
+  google: ["G", "Google search (not an ad)", "free"], gbp: ["Map", "Google Maps / Business listing", "free"], ai: ["AI", "ChatGPT / AI answer", "free"], bing: ["b", "Bing / other search", "free"],
+  social: ["IG", "Instagram / Facebook", "free"], email: ["@", "One of our emails", "free"], direct: ["↗", "Came straight to the website", "free"], other: ["•", "Another website", "free"],
+  referral: ["♥", "Friend or family", "own"], repeat: ["↻", "Repeat customer", "own"], driveby: ["By", "Drove by / saw the shop", "own"],
+  phone: ["", "Phone call, no ad matched", "own"], walkin: ["", "Walk-in", "own"], app: ["", "Typed in by the shop", "own"],
+  wire_bloomnet: ["BN", "Bloomnet", "wire"], wire_ftd: ["FTD", "FTD", "wire"], wire_teleflora: ["TF", "Teleflora", "wire"], wire: ["", "Wire service", "wire"] };
+const PAID = ["gads", "meta_ads", "ai_ads"];
+// The words arrive apart from the 15-second feed, a screenful at a time; an order with none yet is asked again after 5 minutes.
+const srcOf = {}, srcAsked = {}; let srcWait = [], srcT = 0, srcOff = false;
+const srcBadge = w => { const s = CAME[w]; return s && s[0] ? el("span", { class: "src " + s[2], title: "Came from: " + s[1], "aria-label": "Came from " + s[1] }, s[0]) : null; };
+function srcMark(o) {
+  if (!o || !o.id || srcOff) return null;
+  if (srcOf[o.id] === undefined || (srcOf[o.id] === null && Date.now() - srcAsked[o.id] > 3e5)) { srcOf[o.id] = null; srcAsked[o.id] = Date.now(); srcWait.push(o.id); clearTimeout(srcT); srcT = setTimeout(srcFetch, 80); }
+  return srcOf[o.id] ? srcBadge(srcOf[o.id]) : null;
+}
+async function srcFetch() {
+  const ids = [...new Set(srcWait)].slice(0, 600); srcWait = srcWait.filter(id => !ids.includes(id)); if (!ids.length) return;
+  let r; try { r = await call("dash_sources", { p_ids: ids }); } catch (e) { srcOff = true; return; }      // no badges rather than an error on every screen
+  let got = 0; for (const id of ids) if (r && r[id]) { srcOf[id] = r[id]; got++; }
+  if (srcWait.length) srcT = setTimeout(srcFetch, 80);
+  if (got && home && !typing()) show();
+}
+const chTag = o => [el("span", { class: "tag " + o.channel }, CH[o.channel] || o.channel), srcMark(o)];
 const stPill = o => el("span", { class: "st " + o.status }, o.fulfil === "pickup" && o.status === "delivered" ? "Collected" : o.fulfil === "pickup" && o.status === "ready" ? "Ready for pickup" : ST[o.status]);
 const who = o => o.recipient && o.recipient.name || o.for || "";
 // How an order is named in notices: the person (or the arrangement) plus the short order number, not an 11-digit Hana number.
@@ -270,7 +295,7 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 // ------------------------------------------------------------------------------------------ cards
 function card(o, slim) {
   const d = o.delivery, step = nextStep(o), bad = o.problem || o.issue || notOut(o);
-  if (slim) return el("div", { class: "tk slim", role: "button", tabindex: 0, onclick: () => openOrder(o.id) }, chTag(o), el("b", {}, el("span", { class: "nm" }, who(o) || o.buyer || "No name")), el("small", {}, [o.arrangement, o.fulfil === "pickup" && "pickup"].filter(Boolean).join(" · ")));
+  if (slim) return el("div", { class: "tk slim", role: "button", tabindex: 0, onclick: () => openOrder(o.id) }, el("span", { class: "tags" }, chTag(o)), el("b", {}, el("span", { class: "nm" }, who(o) || o.buyer || "No name")), el("small", {}, [o.arrangement, o.fulfil === "pickup" && "pickup"].filter(Boolean).join(" · ")));
   return el("div", { class: "tk" + (bad ? " bad" : ""), role: "button", tabindex: 0, onclick: () => openOrder(o.id) },
     el("div", { class: "tags" }, chTag(o), o.fulfil === "pickup" && el("span", { class: "tag pk" }, "Pickup"), o.tone === "quiet" && el("span", { class: "tag q" }, "Sympathy"), o.banner && el("span", { class: "tag bn" }, "Banner"),
       (o.problem || o.issue) && el("span", { class: "tag b" }, o.problem === "delayed" ? "Running late" : "Could not deliver"), notOut(o) && el("span", { class: "tag b" }, "Not out yet"), o.due_date && o.due_date < home.today && open_(o) && el("span", { class: "tag w" }, "Overdue"),
@@ -1893,6 +1918,13 @@ function drawDrawer() {
         el("a", { class: "btn s q", href: TRACK + o.token, target: "_blank", rel: "noopener noreferrer" }, "Open"),
         o.source === "shopify" && /^\d+$/.test(o.ref || "") && el("a", { class: "btn s q", href: "https://admin.shopify.com/store/bloomingtreasure/orders/" + o.ref, target: "_blank", rel: "noopener noreferrer" }, "Open in Shopify")),
         o.messages.length ? el("ul", { class: "tl" }, o.messages.map(g => el("li", {}, el("time", {}, fmtStamp(g.sent_at || g.send_after)), el("span", {}, MSG[g.template] || g.template, " · ", MSG_STATE[g.state] || g.state, g.channel ? " by " + g.channel : "")))) : null) : null;
+  // "How did they find us?": the automatic answer with its reason, and a menu to correct it (a person's pick always wins).
+  if (!drawer.came || drawer.came.id !== o.id) { drawer.came = { id: o.id, r: null }; loadCame(o.id); }
+  const cm = drawer.came.r, cs = cm && cm.came && CAME[cm.came];
+  const secCame = cm && o.channel !== "wire" ? S("came", "search", "How did they find us?",
+      el("div", { class: "row" }, cs ? el("b", { class: "grow camel" }, srcBadge(cm.came), cs[1]) : el("span", { class: "sub grow" }, "Not known yet"),
+        select(CAME_PICK.map(([v, t]) => [v, v ? t : cm.fixed ? "Back to automatic" : "Change…"]), cm.fixed || "", v => setCame(o, v), "How did they find us")),
+      el("small", { class: "sub" }, cm.fixed ? "Picked by hand." + (cm.auto && cm.auto !== cm.fixed && CAME[cm.auto] ? " The automatic answer was: " + CAME[cm.auto][1] + "." : "") : cm.note || (cs ? "" : "Worked out within 15 minutes of the order coming in."))) : null;
   // Notes and the history start closed. A note somebody typed is still seen without opening: it is on the closed bar.
   const typed = o.events.filter(e => e.type === "note.added" && e.note), lastEv = o.events[o.events.length - 1];
   const secNotes = fold("notes", "activity", "Notes and history",
@@ -1912,10 +1944,22 @@ function drawDrawer() {
     el("div", { class: "body" },
       el("div", { class: "pcol c1" }, pic, secTo, secPhotos, secMap),
       el("div", { class: "pcol c2" }, secItems, secCard, secBanner, secDelivery),
-      el("div", { class: "pcol c3" }, driverChatBox(o), o.channel === "wire" && o.source === "hana" && wireBox(o), secBuyer, secTrack, secNotes, secWho))));
+      el("div", { class: "pcol c3" }, driverChatBox(o), o.channel === "wire" && o.source === "hana" && wireBox(o), secBuyer, secCame, secTrack, secNotes, secWho))));
   if (mapNode) drawMap(mapNode, [...(dest && path.length ? [{ ...dest, label: "Address", cls: "stop" }] : []),
     ...(d && d.lat ? [{ lat: d.lat, lng: d.lng, label: (d.driver || "Driver").split(" ")[0] + " · " + fmtTime(d.located_at), cls: d.provider === "burq" ? "b" : "" }]
       : cpts.length ? [{ lat: cpts[cpts.length - 1][0], lng: cpts[cpts.length - 1][1], label: "Courier, last reading " + fmtTime(cpts[cpts.length - 1][2]), cls: "b" }] : [])], path);
+}
+
+const CAME_PICK = [["", ""], ["gads", "Google Ads"], ["google", "Google search"], ["gbp", "Google Maps / Business listing"], ["ai", "ChatGPT / AI"], ["social", "Instagram / Facebook"],
+  ["referral", "Friend or family"], ["repeat", "Repeat customer"], ["driveby", "Drove by / saw the shop"], ["other", "Other"]];
+async function loadCame(id) {
+  let r = null; try { r = await call("dash_came_get", { p_order: id }) || {}; } catch (e) { /* the block just stays away */ }
+  if (!drawer.came || drawer.came.id !== id) return;
+  drawer.came = { id, r }; if (r && route.order === id && !typing()) drawer();
+}
+async function setCame(o, v) {
+  try { const r = await call("dash_came", { p_order: o.id, p_came: v }); drawer.came = { id: o.id, r }; srcOf[o.id] = r.came || null; toast(v ? "Saved: " + CAME[v][1] : "Back to the automatic answer"); AD.dirty = true; show(); }
+  catch (e) { toast(e.message, true); }
 }
 
 // ------------------------------------------------------------------------------------------ Customers
@@ -2136,6 +2180,132 @@ views.reports = { title: "Reports", owner: true, mount(box) {
         el("small", { class: "sub" }, "Only deliveries the Orders tool recorded a driver or courier for.")),
       table("Best sellers", ["Arrangement", "Orders", "Sales"], r.top.map(x => [x.name.length > 58 ? x.name.slice(0, 55) + "…" : x.name, x.n, money(x.total)])),
       el("div", { class: "card" }, el("h2", {}, "Where deliveries go"), r.zips.length ? hbars(r.zips.slice(0, 10).map(x => [x.zip + " " + (x.city || ""), x.n, String(x.n), ""])) : el("div", { class: "empty" }, "Nothing in these dates."))));
+} };
+
+// ------------------------------------------------------------------------------------------ Ads (owner)
+// What the ads cost (Google's charges by day + the agency's monthly fee) against the sales that can be tied to an ad,
+// and where every other sale came from. Same period + compare menus as Reports (they share R). Money on ONE axis.
+const AD = { data: null, prev: null, fresh: false, dirty: false };
+const AD_CALLS_FROM = "2026-09-05";      // Google's ad-call records were first read from this day: earlier phone orders cannot be matched to an ad
+const SRC_GROUP = [["free", "Found us online, free", "#1baf7a"], ["paid", "Paid ads", "#6250d6"], ["own", "Phone, counter, word of mouth", "#eda100"], ["wire", "Wire services", "#2a78d6"]];
+const sumOf = (xs, f) => xs.reduce((a, x) => a + (Number(f(x)) || 0), 0);
+const feeOn = (fees, d) => sumOf(fees || [], f => d >= f.from && (!f.to || d <= f.to) ? Number(f.monthly) / new Date(Number(d.slice(0, 4)), Number(d.slice(5, 7)), 0).getDate() : 0);
+function adsTotals(r) {
+  const google = sumOf(r.spend, s => s.cost), fee = Number(r.fee) || 0, paid = r.days.filter(x => PAID.includes(x.came));
+  return { google, fee, spent: google + fee, sales: sumOf(paid, x => x.total), n: sumOf(paid, x => x.n), clicks: sumOf(r.spend, s => s.clicks), calls: sumOf(r.spend, s => s.calls), impr: sumOf(r.spend, s => s.impr), all: Number(r.total) || 0 };
+}
+function adsFill(r, from, to) {
+  const b = buckets(from, to); for (const k of b.list) Object.assign(k, { ad: 0, adN: 0, spend: 0, clicks: 0, calls: 0 });
+  for (const x of r.days) { const k = b.list[b.at[x.d]]; if (k && PAID.includes(x.came)) { k.ad += Number(x.total); k.adN += x.n; } }
+  for (const s of r.spend) { const k = b.list[b.at[s.d]]; if (k) { k.spend += Number(s.cost); k.clicks += s.clicks; k.calls += s.calls; } }
+  for (let d = from; d <= to; d = addDays(d, 1)) b.list[b.at[d]].spend += feeOn(r.fees, d);      // the monthly fee, a day's share at a time
+  return b;
+}
+// A number that runs up to its value once, when fresh figures arrive (not for people who asked for less motion).
+function countUp(node, to, fmt) {
+  if (!isFinite(to) || !AD.fresh || document.visibilityState !== "visible" || matchMedia("(prefers-reduced-motion: reduce)").matches) { node.textContent = fmt(to); return node; }
+  const t0 = performance.now(), step = t => { const p = Math.min(1, (t - t0) / 700); node.textContent = fmt(to * (1 - Math.pow(1 - p, 3))); if (p < 1 && node.isConnected) requestAnimationFrame(step); };
+  node.textContent = fmt(0); requestAnimationFrame(step); setTimeout(() => { node.textContent = fmt(to); }, 900); return node;
+}
+// Columns = sales tied to an ad; the line = what the ads cost in the same days. Both are dollars, on one scale.
+function adsChart(width, cur) {
+  const W = Math.max(280, Math.round(width)), H = W < 520 ? 210 : 260, L = 46, Rt = 8, T = 12, B = 26, iw = W - L - Rt, ih = H - T - B, n = cur.list.length;
+  const top = niceTop(Math.max(1, ...cur.list.map(x => Math.max(x.ad, x.spend)))), y = v => T + ih - ih * v / top, band = iw / n, bw = Math.max(2, Math.min(24, band - (band > 8 ? 4 : 1))), cx = i => L + band * i + band / 2;
+  const g = sv("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: "img", "aria-label": "Sales from ads and what the ads cost, over time" });
+  for (let i = 0; i <= 4; i++) { const v = top * i / 4;
+    g.append(sv("line", { x1: L, x2: W - Rt, y1: y(v), y2: y(v), stroke: i ? "#E7ECE9" : "#C9D2CD", "stroke-width": 1 }), sv("text", { x: L - 6, y: y(v) + 3.5, "text-anchor": "end", class: "ax" }, axisMoney(v))); }
+  const every = Math.max(1, Math.ceil(n / (W < 520 ? 5 : 10)));
+  cur.list.forEach((b, i) => {
+    if (i % every === 0 || (n > 1 && i === n - 1 && (n - 1) % every > every / 2)) g.append(sv("text", { x: cx(i), y: H - 8, "text-anchor": "middle", class: "ax" }, cur.kind === "month" ? new Date(b.from + "T12:00:00").toLocaleDateString("en-US", { month: "short" }) : shortDay(b.from)));
+    if (b.ad > 0) { const y1 = y(b.ad), h = Math.max(2, y(0) - y1), x = cx(i) - bw / 2, r = Math.min(4, bw / 2, h);
+      g.append(sv("path", { d: `M${x} ${y1 + h}V${y1 + r}Q${x} ${y1} ${x + r} ${y1}H${x + bw - r}Q${x + bw} ${y1} ${x + bw} ${y1 + r}V${y1 + h}Z`, fill: "#6250d6", class: "bar", style: `animation-delay:${Math.min(600, i * 16)}ms` })); }
+  });
+  const pts = cur.list.map((b, i) => [cx(i), y(b.spend)]);
+  if (pts.length > 1) g.append(sv("polyline", { points: pts.map(p => p.join(",")).join(" "), pathLength: 1, class: "spend", fill: "none", stroke: "#0D1B14", "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+  if (pts.length <= 14) pts.forEach(p => g.append(sv("circle", { cx: p[0], cy: p[1], r: 3.5, fill: "#0D1B14", stroke: "#fff", "stroke-width": 2, class: "dot" })));
+  cur.list.forEach((b, i) => g.append(sv("rect", { x: L + band * i, y: T, width: band, height: ih, fill: "transparent", class: "hit", tabindex: 0,
+    "aria-label": `${bucketName(b, cur.kind)}: ${money(b.ad)} from ads, ads cost ${money(b.spend)}`,
+    ...hover(() => [bucketName(b, cur.kind), ["#6250d6", "Sales from ads", money(b.ad)], ["", "What the ads cost", money(b.spend)], ["", "Orders from ads", String(b.adN)], ["", "Ad clicks · calls", `${b.clicks} · ${b.calls}`]]) })));
+  return g;
+}
+function feeBox() {
+  const fees = (AD.data && AD.data.fees || []).map(f => ({ ...f, to: f.to || "" }));
+  const name = el("input", { class: "in", value: "Sprout Media", maxlength: 40 }), amt = el("input", { class: "in", type: "number", inputmode: "decimal", min: 0, step: "0.01", placeholder: "For example 700" }),
+    from = el("input", { class: "in", type: "date", value: home.today.slice(0, 8) + "01" }), to = el("input", { class: "in", type: "date" });
+  const save = async next => { try { await call("dash_ads_fees", { p_fees: next }); m.remove(); toast("Saved"); views.ads.load(); } catch (e) { toast(e.message, true); } };
+  const m = modal("Agency fee", el("p", { class: "sub", style: "margin:0" }, "What you pay an agency each month to run the ads, on top of what Google itself charges. A month's fee is spread evenly over that month's days."),
+    fees.length ? fees.map((f, i) => el("div", { class: "row" }, el("span", { class: "grow" }, `${f.name}: ${money(f.monthly)} a month, from ${longDay(f.from, true)}${f.to ? " to " + longDay(f.to, true) : ""}`), B("Remove", () => save(fees.filter((_, j) => j !== i)), "s q")))
+      : el("small", { class: "sub" }, "No fee typed in yet."),
+    el("label", { class: "f" }, "Who", name), el("label", { class: "f" }, "Fee per month ($)", amt), el("label", { class: "f" }, "From", from), el("label", { class: "f" }, "Until (leave empty while it is still running)", to),
+    el("div", { class: "acts" }, B("Add this fee", () => { const v = Number(amt.value); if (!(v > 0)) return amt.focus(); if (!from.value) return from.focus();
+      save([...fees, { name: name.value.trim() || "Agency fee", monthly: v, from: from.value, to: to.value || "" }]); }, "p"), B("Close", () => m.remove(), "q")));
+}
+views.ads = { title: "Ads", owner: true, mount(box) {
+  this.ctl = el("div", { class: "row rctl" }); this.out = el("div", { class: "view ads", style: "padding:0" });
+  box.append(el("div", { class: "headline" }, el("h1", {}, "Ads"), B("Agency fee", feeBox, "s q")), this.ctl, this.out); this.load();
+}, async load() {
+  AD.data = AD.prev = null; this.update(); const [from, to] = reportRange(), c = compareRange(from, to);
+  try { [AD.data, AD.prev] = await Promise.all([call("dash_ads", { p_from: from, p_to: to }), c ? call("dash_ads", { p_from: c[0], p_to: c[1] }) : null]); AD.fresh = true; }
+  catch (e) { toast(e.message, true); }
+  this.update();
+}, update() {
+  if (!this.out) return;
+  if (AD.dirty) { AD.dirty = false; return this.load(); }      // a source was corrected in an order: add it up again
+  const [from, to] = reportRange(), cr = compareRange(from, to), re = () => { AD.fresh = false; this.load(); };
+  const day = k => el("input", { class: "in", type: "date", value: k === "from" ? from : to, max: home.today, "aria-label": k === "from" ? "From" : "To", onchange: e => { R[k] = e.target.value; if (k === "from" && !R.to) R.to = to; if (k === "to" && !R.from) R.from = from; re(); } });
+  this.ctl.replaceChildren(select(R_OPTS, R.range, v => { if (v === "custom" && R.range !== "custom") { R.from = from; R.to = to; } R.range = v; re(); }, "Period"),
+    R.range === "custom" && [day("from"), el("span", { class: "sub" }, "to"), day("to")],
+    select(R_CMP, R.cmp, v => { R.cmp = v; re(); }, "Compare with"),
+    R.range !== "custom" && el("span", { class: "sub" }, spanText(from, to)));
+  const r = AD.data, p = AD.prev; if (!r) return this.out.replaceChildren(el("div", { class: "center" }, "Adding it up…"));
+  const what = R.cmp === "year" ? "last year" : "the period before", t = adsTotals(r), o = p && adsTotals(p), cur = adsFill(r, from, to);
+  const oa = o && cr && cr[0] >= AD_CALLS_FROM ? o : null;      // ad sales can only be compared with dates the phone match covers
+  const back = x => x.spent > 0 ? x.sales / x.spent : null, per = x => x.n ? x.spent / x.n : null, calm = d => { if (d) d.className = "delta"; return d; };      // more spend is not "good" or "bad": no colour
+  const num = (v, fmt) => countUp(el("b", {}), v, fmt), whole = v => Math.round(v).toLocaleString("en-US");
+  const kpi = (b, label, d, sub) => el("div", { class: "stat kpi" }, el("span", {}, label), b, sub && el("small", { class: "delta" }, sub), d);
+  const beat = (() => { try { return JSON.parse(r.beat).at; } catch (e) { return null; } })(), stale = !beat || new Date(home.now) - new Date(beat) > 45 * 6e4;
+  // where every sale came from: one row per source, in the fixed group order, biggest first inside a group
+  const bySrc = {}; for (const x of r.days) { const k = bySrc[x.came] = bySrc[x.came] || { n: 0, total: 0 }; k.n += x.n; k.total += Number(x.total); }
+  const grp = g => Object.entries(bySrc).filter(([w]) => (CAME[w] || CAME.other)[2] === g).sort((a, b) => b[1].total - a[1].total), gsum = g => sumOf(grp(g), x => x[1].total);
+  const rows = SRC_GROUP.flatMap(([g, , c]) => grp(g).map(([w, v]) => [[srcBadge(w), " ", (CAME[w] || CAME.other)[1]], v.total, money(v.total), `${v.n} order${v.n === 1 ? "" : "s"} · ${pct(v.total, t.all)} of all sales`, c]));
+  const w = Math.max(280, (this.out.getBoundingClientRect().width || 700) - 30), unit = cur.kind === "day" ? "day" : cur.kind;
+  const ads = r.ad_orders || [], why = a => a.fixed ? "Picked by hand in the order" : a.note || CAME[a.came][1];
+  const adList = PHONE.matches ? el("div", { class: "olist" }, ads.map(a => prow("", () => openOrder(a.id), a.for || a.buyer || "No name", money(a.total), [fmtDate(a.d), CH[a.channel], ordNo(a.order)].filter(Boolean).join(" · "), "", why(a))))
+    : el("div", { class: "wrap" }, el("table", { class: "tbl" }, el("thead", {}, el("tr", {}, ["Placed", "Order", "For", "What ties it to an ad", "Total"].map((h, i) => el("th", { class: i === 4 ? "num" : "" }, h)))),
+        el("tbody", {}, ads.map(a => el("tr", { tabindex: 0, onclick: () => openOrder(a.id) }, el("td", {}, fmtDate(a.d)), el("td", {}, el("div", { class: "tags" }, el("span", { class: "tag " + a.channel }, CH[a.channel] || a.channel), srcBadge(a.came)), el("small", {}, ordNo(a.order))),
+          el("td", {}, a.for || a.buyer || "—", el("small", {}, a.arrangement || "")), el("td", {}, why(a)), el("td", { class: "num" }, money(a.total)))))));
+  this.out.classList.toggle("anim", AD.fresh);
+  this.out.replaceChildren(
+    !r.fees.length && el("div", { class: "card note row" }, el("span", { class: "grow" }, "The agency's monthly fee is not typed in yet, so “spent” below is only what Google charged."), B("Add the fee", feeBox, "s p")),
+    stale && el("div", { class: "card note" }, beat ? `The ad figures were last read ${fmtStamp(beat)}. They refresh every 15 minutes while the shop PC is on.` : "The ad figures have not been read yet. They load within 15 minutes while the shop PC is on."),
+    from < AD_CALLS_FROM && el("div", { class: "card note" }, `Phone orders before ${longDay(AD_CALLS_FROM, true)} cannot be matched to ad calls (the call records start that day), so “sales from ads” before then is too low. Website orders are complete.`),
+    el("div", { class: "adtop" },
+      el("div", { class: "adhero" }, el("span", {}, "Back for every $1 spent on ads"), back(t) == null ? el("b", {}, "—") : num(back(t), v => "$" + v.toFixed(2)),
+        el("p", {}, t.spent > 0 ? [`${money(t.spent)} spent brought `, el("strong", {}, money(t.sales)), ` in sales from ${t.n} order${t.n === 1 ? "" : "s"} we can tie to an ad.`] : "Nothing was spent on ads in these dates."),
+        oa && back(oa) != null && back(t) != null && delta(back(t), back(oa), what)),
+      el("div", { class: "stats" },
+        kpi(num(t.spent, money), "Spent on ads", o && calm(delta(t.spent, o.spent, what)), `Google ${money(t.google)}${t.fee ? " + fee " + money(t.fee) : ""}`),
+        kpi(num(t.sales, money), "Sales from ads", oa && delta(t.sales, oa.sales, what), pct(t.sales, t.all) + " of all sales"),
+        kpi(num(t.n, whole), "Orders from ads", oa && delta(t.n, oa.n, what), `${r.orders.toLocaleString("en-US")} orders in all`),
+        kpi(per(t) == null ? el("b", {}, "—") : num(per(t), money), "Ad cost per order", oa && per(oa) != null && per(t) != null && calm(delta(per(t), per(oa), what)), "what one ad order cost"))),
+    el("div", { class: "card chart" }, el("h2", {}, `Sales from ads and what the ads cost, by ${unit}`),
+      adsChart(w, cur),
+      el("div", { class: "lgd" }, el("span", {}, el("i", { style: "background:#6250d6" }), "Sales tied to an ad"), el("span", {}, el("i", { class: "ln", style: "background:#0D1B14" }), "What the ads cost (Google" + (t.fee ? " + agency fee" : "") + ")")),
+      el("small", { class: "sub" }, `Counted on the day each order was placed. Cancelled orders are left out.${r.first_spend && r.first_spend > from ? ` Google's charges are loaded from ${longDay(r.first_spend, true)} on.` : ""}`)),
+    el("div", { class: "grid2" },
+      el("div", { class: "card" }, el("h2", {}, "Where the sales came from"),
+        el("div", { class: "split" }, el("div", { class: "sbar" }, t.all ? SRC_GROUP.filter(([g]) => gsum(g) > 0).map(([g, , c]) => el("i", { style: `flex:${gsum(g)};background:${c}` })) : el("i", { style: "flex:1;background:#E7ECE9" })),
+          el("div", { class: "lgd" }, SRC_GROUP.map(([g, l, c]) => el("span", {}, el("i", { style: "background:" + c }), `${l} ${money(gsum(g))} (${pct(gsum(g), t.all)})`)))),
+        rows.length ? hbars(rows) : el("div", { class: "empty" }, "No orders in these dates.")),
+      el("div", {}, el("div", { class: "card" }, el("h2", {}, "What Google reports"),
+          el("div", { class: "kv" }, [["Clicks on the ads", whole(t.clicks)], ["Calls from the ads", whole(t.calls)], ["Times the ads were shown", whole(t.impr)], ["Google's charge per click", t.clicks ? money(t.google / t.clicks) : "—"],
+            ["Google charged", money(t.google)], ["Agency fee for these dates", t.fee ? money(t.fee) : "not typed in"]].map(([l, v]) => [el("span", {}, l), el("b", {}, v)]))),
+        el("div", { class: "card", style: "margin-top:14px" }, el("h2", {}, "How to read this"),
+          el("p", { class: "sub", style: "margin:0 0 6px" }, "Website orders: Shopify records the visit that led to the order (an ad click, a Google search, ChatGPT and so on)."),
+          el("p", { class: "sub", style: "margin:0 0 6px" }, "Phone orders: Google only tells us an ad caller's area code and time. An ad call from the same area code within 2 hours before the order counts as an ad order; where Google has checked the caller's number, that answer is used instead."),
+          el("p", { class: "sub", style: "margin:0" }, "Walk-ins and anything the match gets wrong: open the order and set “How did they find us?”. Your pick always wins.")))),
+    el("div", { class: "card" }, el("h2", {}, `Orders tied to an ad · ${ads.length}`), ads.length ? adList : el("div", { class: "empty" }, "No order in these dates could be tied to an ad.")));
+  if (AD.fresh) { AD.fresh = false; const out = this.out; setTimeout(() => out.classList.remove("anim"), 1600); }
 } };
 
 // ------------------------------------------------------------------------------------------ Team + devices (owner)

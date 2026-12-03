@@ -642,3 +642,37 @@ details.fold>.in-fold{display:flex;flex-direction:column;gap:8px;padding:2px 13p
 .tlink{display:block;font-size:13px;line-height:1.35;padding:5px 0;color:var(--green);overflow-wrap:anywhere;word-break:break-all;margin:0 0 8px;text-decoration:underline;text-underline-offset:2px;user-select:all}
 /* an arrangement photo inside its short hold: the countdown sits along the bottom of the tile */
 .tile .badge.hold{right:5px;left:5px;top:auto;bottom:5px;justify-content:center;background:rgba(180,83,9,.92);font-variant-numeric:tabular-nums}
+
+/* ---- Ads Analytics (2026-12-03): the small "where it came from" mark on orders, and the owner's Ads screen */
+.src{display:inline-flex;align-items:center;justify-content:center;min-width:19px;height:19px;padding:0 5px;border-radius:10px;font-size:11px;font-weight:800;line-height:1;border:1.5px solid currentColor;background:#fff;white-space:nowrap;flex:none;box-sizing:border-box}
+.src.free{color:#0A7A4B}.src.paid{color:#fff;background:#6250d6;border-color:#6250d6}.src.own{color:#7A4F00}.src.wire{color:var(--blue)}
+.tk.slim>.tags{flex-wrap:nowrap;gap:4px}
+.camel{display:flex;align-items:center;gap:7px}
+.card.note{background:var(--warn-bg);border-color:transparent;color:var(--warn);font-size:.9rem;font-weight:600;gap:10px}
+.view.ads{display:flex;flex-direction:column;gap:14px}
+.adtop{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.adhero{background:var(--green2);color:#fff;border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:7px;justify-content:center;min-width:0}
+.adhero span{font-size:.8rem;font-weight:600;color:#B9D4C7}
+.adhero b{font-family:var(--display);font-size:2.9rem;font-weight:700;letter-spacing:-.03em;line-height:1;color:#7EE2B0;font-variant-numeric:tabular-nums}
+.adhero p{margin:0;font-size:.95rem;line-height:1.4}
+.adhero .delta{color:#B9D4C7}.adhero .delta.up{color:#7EE2B0}.adhero .delta.down{color:#FFB4A8}
+.adtop .stats{grid-template-columns:1fr 1fr}
+.adtop .stat b{font-variant-numeric:tabular-nums}
+.kv{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;margin-top:10px}
+.kv span{color:var(--mute)}.kv b{font-weight:700;text-align:right}
+.hb .hl .src{margin-right:2px;vertical-align:-3px}
+@media (min-width:1000px){.adtop{grid-template-columns:minmax(300px,5fr) 7fr}.adhero{padding:24px}.adhero b{font-size:3.6rem}}
+@media (max-width:860px){.adtop .stat.kpi b{font-size:1.3rem}}
+@media (prefers-reduced-motion:no-preference){
+  .anim .adhero,.anim .stat,.anim>.card,.anim .grid2 .card{animation:adin .45s cubic-bezier(.2,.7,.2,1) both}
+  .anim .stat:nth-child(2){animation-delay:.05s}.anim .stat:nth-child(3){animation-delay:.1s}.anim .stat:nth-child(4){animation-delay:.15s}
+  .anim>.card.chart{animation-delay:.12s}.anim .grid2 .card{animation-delay:.2s}.anim>.card:last-child{animation-delay:.26s}
+  .anim .hb .ht i,.anim .sbar i{animation:adgrow .8s cubic-bezier(.2,.7,.2,1) .25s both;transform-origin:left}
+  .anim svg .bar{animation:adrise .6s cubic-bezier(.2,.7,.2,1) both;transform-box:fill-box;transform-origin:bottom}
+  .anim svg .spend{stroke-dasharray:1;animation:addraw 1s ease-out .2s both}
+  .anim svg .dot{animation:adin .4s ease-out .9s both}
+}
+@keyframes adin{from{opacity:0;transform:translateY(8px)}}
+@keyframes adgrow{from{transform:scaleX(0)}}
+@keyframes adrise{from{transform:scaleY(0)}}
+@keyframes addraw{from{stroke-dashoffset:1}}
