@@ -2237,7 +2237,9 @@ const sumOf = (xs, f) => xs.reduce((a, x) => a + (Number(f(x)) || 0), 0);
 const feeOn = (fees, d) => sumOf(fees || [], f => d >= f.from && (!f.to || d <= f.to) ? Number(f.monthly) / new Date(Number(d.slice(0, 4)), Number(d.slice(5, 7)), 0).getDate() : 0);
 function adsTotals(r) {
   const google = sumOf(r.spend, s => s.cost), fee = Number(r.fee) || 0, paid = r.days.filter(x => PAID.includes(x.came));
-  return { google, fee, spent: google + fee, sales: sumOf(paid, x => x.total), n: sumOf(paid, x => x.n), clicks: sumOf(r.spend, s => s.clicks), calls: sumOf(r.spend, s => s.calls), impr: sumOf(r.spend, s => s.impr), all: Number(r.total) || 0 };
+  return { google, fee, spent: google + fee, sales: sumOf(paid, x => x.total), n: sumOf(paid, x => x.n), clicks: sumOf(r.spend, s => s.clicks), calls: sumOf(r.spend, s => s.calls), impr: sumOf(r.spend, s => s.impr), all: Number(r.total) || 0,
+    // Google's own count: website purchases it credits to the ads, and what people did on the Maps listing after an ad
+    gp: sumOf(r.spend, s => (s.x || {}).pn), gpv: sumOf(r.spend, s => (s.x || {}).pv), dir: sumOf(r.spend, s => (s.x || {}).dir), eng: sumOf(r.spend, s => (s.x || {}).eng) + sumOf(r.spend, s => (s.x || {}).ctc) };
 }
 function adsFill(r, from, to) {
   const b = buckets(from, to); for (const k of b.list) Object.assign(k, { ad: 0, adN: 0, spend: 0, clicks: 0, calls: 0 });
@@ -2343,11 +2345,13 @@ views.ads = { title: "Ads", owner: true, mount(box) {
           el("div", { class: "lgd" }, SRC_GROUP.map(([g, l, c]) => el("span", {}, el("i", { style: "background:" + c }), `${l} ${money(gsum(g))} (${pct(gsum(g), t.all)})`)))),
         rows.length ? hbars(rows) : el("div", { class: "empty" }, "No orders in these dates.")),
       el("div", {}, el("div", { class: "card" }, el("h2", {}, "What Google reports"),
-          el("div", { class: "kv" }, [["Clicks on the ads", whole(t.clicks)], ["Calls from the ads", whole(t.calls)], ["Times the ads were shown", whole(t.impr)], ["Google's charge per click", t.clicks ? money(t.google / t.clicks) : "—"],
+          el("div", { class: "kv" }, [["Website purchases Google credits to the ads", `${whole(t.gp)} · ${money(t.gpv)}`], ["Calls from the ads", whole(t.calls)], ["Calls and taps on the Maps listing after an ad", whole(t.eng)], ["Direction requests after an ad", whole(t.dir)],
+            ["Clicks on the ads", whole(t.clicks)], ["Times the ads were shown", whole(t.impr)], ["Google's charge per click", t.clicks ? money(t.google / t.clicks) : "—"],
             ["Google charged", money(t.google)], ["Agency fee for these dates", t.fee ? money(t.fee) : "not typed in"]].map(([l, v]) => [el("span", {}, l), el("b", {}, v)]))),
         el("div", { class: "card", style: "margin-top:14px" }, el("h2", {}, "How to read this"),
-          el("p", { class: "sub", style: "margin:0 0 6px" }, "Website orders: Shopify records the visit that led to the order (an ad click, a Google search, ChatGPT and so on)."),
+          el("p", { class: "sub", style: "margin:0 0 6px" }, "Website orders: tied to an ad when Shopify saw an ad click, or when Google credits the purchase to the ads. Google counts a buyer who clicked or watched an ad in the weeks before, even if they came back through a plain search, so its count is the generous one. Its purchases are pinned to orders by day and amount (shown before delivery and tax in Google's own figure)."),
           el("p", { class: "sub", style: "margin:0 0 6px" }, "Phone orders: Google only tells us an ad caller's area code and time. An ad call from the same area code within 2 hours before the order counts as an ad order; where Google has checked the caller's number, that answer is used instead."),
+          el("p", { class: "sub", style: "margin:0 0 6px" }, "A call made from the Maps listing after an ad cannot be tied to an order: Google only says how many there were."),
           el("p", { class: "sub", style: "margin:0" }, "Walk-ins and anything the match gets wrong: open the order and set “How did they find us?”. Your pick always wins.")))),
     el("div", { class: "card" }, el("h2", {}, `Orders tied to an ad · ${ads.length}`), ads.length ? adList : el("div", { class: "empty" }, "No order in these dates could be tied to an ad.")));
   if (AD.fresh) { AD.fresh = false; const out = this.out; setTimeout(() => out.classList.remove("anim"), 1600); }
