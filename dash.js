@@ -121,6 +121,7 @@ async function refresh(pre) {      // pre = answers already fetched (at start-up
     if (document.visibilityState !== "visible") document.title = `(${fresh.length}) New order · Blooming Treasure`; }
   seen = new Set(home.orders.map(o => o.id));
   if (isDate(T.day) && route.view === "today") loadDay();      // a picked day's finished orders are not in the feed
+  if (isDate(D.day) && route.view === "deliveries") loadDlvDay();
 }
 async function act(o, action, arg = {}, quiet) {
   if (busy) return; busy = true; show();
@@ -167,8 +168,18 @@ addEventListener("click", e => {       // a tap anywhere else closes the phone's
 function shell() {
   // Big screens: one sidebar, in the order of `views`. Phones: a bottom bar with the PRIMARY sections + "More", which
   // opens a sheet holding the rest. Same buttons for both: `order` keeps the sidebar order although the DOM is grouped.
+  // The sidebar is in named groups (2026-12-04): each section's `order` puts it under its heading. It scrolls by
+  // itself on a short screen and folds to icons with the button at its foot (kept per browser).
   const PRIMARY = ["today", "chat", "orders", "deliveries"];
-  const navs = Object.entries(views).filter(([, v]) => (isOwner() || !v.owner) && (!v.shopPc || ON_SHOP_PC)).map(([id, v], i) => [id, el("button", { class: "nav", type: "button", "data-v": id, style: "order:" + i, onclick: () => go(id) }, icon(v.icon || id, 20), el("span", {}, v.title))]);
+  const GROUPS = [["Workspace", ["today", "prep", "orders", "allorders", "neworder", "deliveries", "register"]], ["Communication", ["chat", "messages", "customers"]], ["Business", ["reports", "ads"]], ["Creative tools", ["@card", "@ribbon"]], ["Management", ["team", "activity"]]];
+  const place = id => { const g = GROUPS.findIndex(x => x[1].includes(id)); return g < 0 ? 900 : (g + 1) * 100 + 1 + GROUPS[g][1].indexOf(id); };
+  const navs = Object.entries(views).filter(([, v]) => (isOwner() || !v.owner) && (!v.shopPc || ON_SHOP_PC)).map(([id, v]) => [id, el("button", { class: "nav", type: "button", "data-v": id, title: v.title, style: "order:" + place(id), onclick: () => go(id) }, icon(v.icon || id, 20), el("span", {}, v.title))]);
+  const heads = GROUPS.filter(([, ids]) => ids.some(id => id[0] === "@" ? ON_SHOP_PC : navs.some(n => n[0] === id))).map(([name]) => el("div", { class: "navh", style: "order:" + (GROUPS.findIndex(g => g[0] === name) + 1) * 100, "aria-hidden": "true" }, el("span", {}, name)));
+  let slim = false; try { slim = localStorage.getItem("loop_side") === "slim"; } catch (e) { /* private window */ }
+  app.classList.toggle("slim", slim);
+  const fold = el("button", { class: "nav fold", type: "button", style: "order:960", "aria-pressed": String(slim), title: slim ? "Show the section names" : "Fold the sidebar to icons", "aria-label": "Fold the sidebar to icons",
+    onclick: () => { const on = !app.classList.contains("slim"); app.classList.toggle("slim", on); fold.setAttribute("aria-pressed", String(on)); fold.title = on ? "Show the section names" : "Fold the sidebar to icons";
+      try { localStorage.setItem("loop_side", on ? "slim" : "wide"); } catch (e) { /* private window */ } if (home) show(); } }, icon("back", 18), el("span", {}, "Fold sidebar"));
   const pick = main => navs.filter(([id]) => PRIMARY.includes(id) === main).map(x => x[1]);
   const find = el("input", { type: "search", placeholder: findHint(), "aria-label": "Search every order by name, phone, order number, address or card message", id: "find",
     oninput: e => { const q = e.target.value.trim(); clearTimeout(find.t); if (q.length >= 3) find.t = setTimeout(() => searchAll(q), 300);
@@ -177,13 +188,13 @@ function shell() {
   const searchAll = q => { O.q = q; O.range = "all"; mounted = ""; if (route.view === "allorders" && !route.order && !route.customer) show(); else go("allorders"); };
   viewBox = el("div", { class: "view" }); drawerBox = el("div");
   app.replaceChildren(
-    el("nav", { class: "side", "aria-label": "Sections" }, el("div", { class: "brand", style: "order:-1" }, "Blooming Treasure", el("small", {}, "Bloom Desk")), pick(true),
+    el("nav", { class: "side", "aria-label": "Sections" }, el("div", { class: "brand", style: "order:-1" }, el("span", { class: "bfull" }, "Blooming Treasure"), el("span", { class: "bshort", "aria-hidden": "true" }, "BT"), el("small", {}, "Bloom Desk")), pick(true), heads,
       el("div", { class: "more" }, pick(false),
-        ON_SHOP_PC && el("button", { class: "nav", type: "button", "data-s": "card", style: "order:30", title: "Opens the card writer (pen plotter) on the shop PC.", onclick: () => openStudio("card") }, icon("card", 20), el("span", {}, "Card Studio")),
-        ON_SHOP_PC && el("button", { class: "nav", type: "button", "data-s": "ribbon", style: "order:31", title: "Opens the banner ribbon printer app on the shop PC.", onclick: () => openStudio("ribbon") }, icon("ribbon", 20), el("span", {}, "Ribbon Studio")),
-        el("div", { class: "me", style: "order:51" }, home.me.name + " · " + (home.me.role === "florist" ? "staff" : home.me.role), el("br"), el("button", { type: "button", onclick: async () => await ask("Sign out on this device?", "Sign out") && signOut() }, "Sign out"))),
-      el("button", { class: "nav morebtn", type: "button", style: "order:40", "aria-label": "More sections", onclick: e => e.currentTarget.parentElement.classList.toggle("open") }, icon("more", 20), el("span", {}, "More")),
-      el("div", { class: "sp", style: "order:50" })),
+        ON_SHOP_PC && el("button", { class: "nav", type: "button", "data-s": "card", style: "order:" + place("@card"), title: "Opens the card writer (pen plotter) on the shop PC.", onclick: () => openStudio("card") }, icon("card", 20), el("span", {}, "Card Studio")),
+        ON_SHOP_PC && el("button", { class: "nav", type: "button", "data-s": "ribbon", style: "order:" + place("@ribbon"), title: "Opens the banner ribbon printer app on the shop PC.", onclick: () => openStudio("ribbon") }, icon("ribbon", 20), el("span", {}, "Ribbon Studio")),
+        el("div", { class: "me", style: "order:951" }, home.me.name + " · " + (home.me.role === "florist" ? "staff" : home.me.role), el("br"), el("button", { type: "button", onclick: async () => await ask("Sign out on this device?", "Sign out") && signOut() }, "Sign out"))),
+      el("button", { class: "nav morebtn", type: "button", style: "order:940", "aria-label": "More sections", onclick: e => e.currentTarget.parentElement.classList.toggle("open") }, icon("more", 20), el("span", {}, "More")),
+      el("div", { class: "sp", style: "order:950" }), fold),
     el("main", {}, el("div", { class: "top" }, el("div", { class: "find" }, icon("search", 16), find), el("div", { class: "grow" }), el("span", { id: "mode" }),
       el("button", { class: "btn s p", id: "newbtn", type: "button", title: "Type in a pickup or carry-out order", "aria-label": "New order", onclick: () => go("neworder") }, "+", el("span", { class: "hide-m" }, " New order")),
       el("button", { class: "rbtn", id: "refresh", type: "button", title: "Get the newest version of this app", "aria-label": "Refresh the app", onclick: refreshApp }, icon("refresh", 17)),
@@ -211,7 +222,7 @@ function show() {
     if (old) old.remove(); if (hid) mb.append(el("b", {}, hid)); mb.classList.toggle("cur", !!app.querySelector(".more .nav[aria-current]")); }
   paintHealth();
   document.getElementById("mode").replaceChildren(home.mode !== "live" ? el("span", { class: "pill note hide-m", title: "Customers are not being emailed or texted yet." }, "Record-only: customers are not messaged") : "");
-  if (mounted !== route.view) { viewBox.replaceChildren(); mounted = route.view; views[mounted].mount(viewBox); scrollTo(0, 0); }
+  if (mounted !== route.view) { viewBox.replaceChildren(); mounted = route.view; viewBox.className = "view" + (views[mounted].cls ? " " + views[mounted].cls : ""); viewBox.removeAttribute("style"); views[mounted].mount(viewBox); scrollTo(0, 0); }
   views[mounted].update();
   drawer();
   if (stay) { const c = app.querySelector(".cols"); if (c && stay[2]) c.scrollLeft = stay[2]; if (scrollY !== stay[1]) scrollTo(stay[0], stay[1]); }
@@ -251,6 +262,8 @@ function goBack() {
   if (more && more.parentElement.classList.contains("open")) return more.parentElement.classList.remove("open");      // the More sheet
   if (document.body.classList.contains("studio-on")) return hideStudio();
   if (route.order || route.customer) return closeDrawer();                         // an open order or customer
+  if (route.view === "deliveries" && D.full) { D.full = false; return show(); }      // the full-screen map
+  if (route.view === "deliveries" && D.pane === "draft") { D.pane = "queue"; return show(); }      // a route draft -> the queue (the draft is kept)
   if (route.view === "chat" && PHONE.matches && X.phone) { X.phone = ""; X.thread = null; X.files = []; return show(); }      // a conversation -> all texts
   if (trail.length > 1) return history.back();                                     // the screen before
   if (route.view !== "today") go("today");
@@ -262,6 +275,7 @@ addEventListener("hashchange", () => { if (/^#(k=|[\w-]{20,}$)/.test(location.ha
 addEventListener("keydown", e => {
   if (e.key === "Escape") { const m = document.querySelector(".lightbox,.modal"); if (m) m.remove(); else if (route.order || route.customer) closeDrawer(); }
   if (e.key === "/" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); document.getElementById("find").focus(); }
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") { const f = document.getElementById("find"); if (f) { e.preventDefault(); f.focus(); f.select(); } }
 });
 // Copying text. The desktop app's window (pywebview) has no right-click menu of its own, so there a right-click on
 // selected text offers our own "Copy". In a normal browser the browser's own menu is left alone. Ctrl+C works everywhere.
@@ -998,7 +1012,9 @@ done() {
 } };
 
 // ------------------------------------------------------------------------------------------ Deliveries + live map
-const D = { day: "today", plan: { driver: "", ids: null } };
+// D.day = "today" | "tomorrow" | a picked day. f = counter / attention filter, sel = ticked rows, hot = the row and pin
+// that are selected together, focus = one driver's route alone on the map, pane = queue | draft, tab = phone tab.
+const D = { day: "today", plan: { driver: "", ids: null }, f: "", q: "", sort: "urgent", sel: new Set(), mode: "dispatch", tab: "queue", pane: "queue", hot: "", focus: "", drv: true, full: false, fit: 0, rows: [], got: "", sig: "" };
 let mapLib, mapStyle;
 // The map look (2026-11-27, owner: "more modern"): OpenFreeMap's light "positron" style, re-tinted to the app's
 // colours: pale ground, white roads with a fine edge, soft green parks, soft blue water, dark crisp labels.
@@ -1086,7 +1102,7 @@ function gCredit(node, m) {
 // A map in `node` showing points [{lng, lat, label, cls, color}] and lines: either one trail [[lat, lng], …] or
 // several [{pts: [[lat, lng], …], color}], each in its own colour. opt = {pad, maxZoom} for the first fit. Call again to update.
 const mapLines = trail => !trail || !trail.length ? [] : Array.isArray(trail[0]) ? [{ pts: trail }] : trail.filter(l => l && l.pts && l.pts.length > 1);
-const lineData = lines => ({ type: "FeatureCollection", features: lines.map(l => ({ type: "Feature", properties: l.color ? { color: l.color } : {}, geometry: { type: "LineString", coordinates: l.pts.map(t => [t[1], t[0]]) } })) });
+const lineData = lines => ({ type: "FeatureCollection", features: lines.map(l => ({ type: "Feature", properties: { ...(l.color && { color: l.color }), draft: !!l.draft, dim: !!l.dim }, geometry: { type: "LineString", coordinates: l.pts.map(t => [t[1], t[0]]) } })) });
 async function drawMap(node, points, trail, opt) {
   node._last = [points, trail, opt];
   try { await loadMapLib(); } catch (e) { node.textContent = "The map could not load."; return; }
@@ -1102,8 +1118,11 @@ async function drawMap(node, points, trail, opt) {
       const round = { "line-cap": "round", "line-join": "round" };
       m.addSource("trail", { type: "geojson", data: lineData([]) });
       // on Google's colourful map the line gets a white edge and a deeper green, so it reads as "the route"
-      if (g) m.addLayer({ id: "trail-edge", type: "line", source: "trail", paint: { "line-color": "#FFFFFF", "line-width": 8, "line-opacity": .95 }, layout: round });
-      m.addLayer({ id: "trail", type: "line", source: "trail", paint: { "line-color": ["coalesce", ["get", "color"], g ? "#0A8F55" : "#12B76A"], "line-width": g ? 5 : 4, "line-opacity": g ? 1 : .9 }, layout: round });
+      const faint = full => ["case", ["==", ["get", "dim"], true], .2, full], col = ["coalesce", ["get", "color"], g ? "#0A8F55" : "#12B76A"], isDraft = ["==", ["get", "draft"], true];
+      if (g) m.addLayer({ id: "trail-edge", type: "line", source: "trail", paint: { "line-color": "#FFFFFF", "line-width": 8, "line-opacity": faint(.95) }, layout: round });
+      // a route that has been sent is a solid line; a draft nobody has sent yet is dashed
+      m.addLayer({ id: "trail", type: "line", source: "trail", filter: ["!", isDraft], paint: { "line-color": col, "line-width": g ? 5 : 4, "line-opacity": faint(g ? 1 : .9) }, layout: round });
+      m.addLayer({ id: "trail-draft", type: "line", source: "trail", filter: isDraft, paint: { "line-color": col, "line-width": g ? 5 : 4, "line-opacity": faint(1), "line-dasharray": [1.4, 1.5] }, layout: { "line-join": "round" } });
       if (g) gCredit(node, m);
       node._map = m;
     } finally { node._making = false; }
@@ -1112,12 +1131,21 @@ async function drawMap(node, points, trail, opt) {
   m._marks.forEach(x => x.remove());
   const all = [{ lng: SHOP[0], lat: SHOP[1], label: "Shop", cls: "shop" }, ...points];
   // a pin in someone's colour: a stop still to do wears it as its ring, a driver as his dot; a finished stop is green with a tick
-  m._marks = all.map(p => new maplibregl.Marker({ element: el("div", { class: "mk" + (p.cls === "done" ? " under" : "") }, el("div", { class: "mlabel" }, p.label),
-    el("div", { class: "dot " + (p.cls || ""), style: p.color && p.cls !== "done" ? (p.cls === "stop" ? "border-color:" : "background:") + p.color : null }, p.cls === "done" ? "✓" : null)) }).setLngLat([p.lng, p.lat]).addTo(m));
+  // p.id + opt.pick = the pin can be clicked (it selects its row); p.dim = not part of what is being looked at;
+  // p.sel = the selected one; p.mark = "timed" (amber ring) | "warn" (red, "!"): never colour alone, the label says more.
+  const pick = opt && opt.pick; node._mk = {};
+  m._marks = all.map(p => { const e = el("div", { class: "mk" + (p.cls === "done" ? " under" : "") + (p.dim ? " dim" : "") + (p.sel ? " sel" : "") + (p.id && pick ? " can" : ""), onclick: p.id && pick ? ev => { ev.stopPropagation(); pick(p.id); } : null },
+      el("div", { class: "mlabel" + (p.short != null ? " two" + (p.short ? "" : " nolab") : "") }, p.short != null ? [el("span", { class: "s" }, p.short), el("span", { class: "f" }, p.label)] : p.label),
+      el("div", { class: "dot " + (p.cls || "") + (p.mark ? " " + p.mark : ""), style: p.color && p.cls !== "done" && p.mark !== "warn" ? (p.cls === "stop" ? "border-color:" : "background:") + p.color : null }, p.cls === "done" ? "✓" : p.mark === "warn" ? "!" : null));
+    if (p.id) node._mk[p.id] = e;
+    return new maplibregl.Marker({ element: e }).setLngLat([p.lng, p.lat]).addTo(m); });
   const lines = mapLines(trail), line = lines.flatMap(l => l.pts.map(t => [t[1], t[0]]));
   if (m.getSource("trail")) m.getSource("trail").setData(lineData(lines));
-  const key = JSON.stringify([points.length, lines.length]);
-  if (node._fit !== key && (points.length || line.length)) { node._fit = key; const b = new maplibregl.LngLatBounds(); [...all.map(p => [p.lng, p.lat]), ...line].forEach(c => b.extend(c));
+  // The view is fitted when the number of pins or lines changes, or, with opt.fitKey, ONLY when that key changes (a
+  // refresh that moves a driver must not move the map under someone's hand). opt.fit = the points to fit (else all).
+  const key = opt && opt.fitKey != null ? opt.fitKey : JSON.stringify([points.length, lines.length]);
+  if (node._fit !== key && (points.length || line.length)) { node._fit = key; const b = new maplibregl.LngLatBounds();
+    (opt && opt.fit ? [SHOP, ...opt.fit.map(p => [p.lng, p.lat])] : [...all.map(p => [p.lng, p.lat]), ...line]).forEach(c => b.extend(c));
     m.fitBounds(b, { padding: (opt && opt.pad) || 50, maxZoom: (opt && opt.maxZoom) || 14, duration: 0 }); }
 }
 // ---- Each shop driver's whole route for the day on the Deliveries map (owner 2026-12-03): one line per driver in his
@@ -1142,6 +1170,8 @@ function driverRoad(who_, stops) {
 const freshPos = d => d.pos && Date.now() - new Date(d.pos.at) < 20 * 60000;      // a pin only for a position under 20 minutes old
 const livePoints = () => [
   ...home.drivers.filter(freshPos).map(d => ({ ...d.pos, label: d.name.split(" ")[0] + " · " + fmtTime(d.pos.at), color: driverColor(d.id) })),
+  // an older position is not shown as live: a hollow grey pin that says when he was last seen there
+  ...home.drivers.filter(d => d.pos && !freshPos(d)).map(d => ({ ...d.pos, label: d.name.split(" ")[0] + " · last seen " + fmtTime(d.pos.at), cls: "old" })),
   ...home.orders.filter(o => o.status === "out" && o.delivery && o.delivery.provider === "burq" && o.delivery.lat).map(o => ({ lat: o.delivery.lat, lng: o.delivery.lng, label: "Burq · " + (who(o) || ordNo(o.order)), cls: "b" }))];
 function driverPick(o) {
   const d = o.delivery;
@@ -1299,7 +1329,12 @@ function routePlanner(cand) {
   const same = stops.length && stops.every((o, i) => o.delivery && o.delivery.driver_id === drv.id && o.delivery.stop === i + 1)
     && !cand.some(o => !p.ids.includes(o.id) && o.delivery && o.delivery.driver_id === drv.id && o.delivery.stop);
   const first = drv.name.split(" ")[0], miles = routeMiles(stops);
-  return el("section", { class: "card plan" }, el("h2", {}, "Plan a route"), el("div", { class: "acts" }, pick,
+  // the latest the driver can leave the shop and still reach every timed stop (from the same minutes as above)
+  let leaveBy = null; { let acc = 0; stops.forEach((o, i) => { acc += legs.mins[i]; const by = deadline(o); if (by) leaveBy = Math.min(leaveBy == null ? Infinity : leaveBy, by - acc * 60000); acc += DWELL; }); }
+  const unmade = stops.filter(o => o.status !== "ready");
+  return el("section", { class: "card plan" }, el("div", { class: "row plan-h" }, el("h2", { class: "grow" }, "Route draft for " + first),
+      B("Close draft", dcCloseDraft, "s q", { title: "Leave the draft. Nothing is sent and the driver's route stays as it is." })),
+    el("div", { class: "acts" }, pick,
       stops.length > 2 && el("button", { class: "btn s q", type: "button", disabled: busy, title: "Put the stops back in the order the app suggests", onclick: () => { p.ids = bestRoute(stops).map(o => o.id); p.opt = true; p.legs = null; show(); } }, "Best order"),
       stops.length > 1 && el("button", { class: "btn s q", type: "button", disabled: busy, title: "Drive the same stops the other way round", onclick: () => { p.ids.reverse(); show(); } }, "Reverse")),
     stops.length ? list : el("p", { class: "sub" }, "No stops on this route yet. Add some from the list below."),
@@ -1308,7 +1343,9 @@ function routePlanner(cand) {
       el("small", { class: "sub" }, `${stops.length} stop${stops.length === 1 ? "" : "s"}` + (legs.src === "google" && legs.miles ? ` · ${legs.miles} road miles` : miles ? ` · about ${miles < 10 ? miles.toFixed(1) : Math.round(miles)} miles in a straight line` : "")
         + ` · about ${Math.round(legs.mins.reduce((a, m) => a + m + DWELL, 0))} minutes (${legs.src === "google" ? "Google road times" : "estimated"})`)) : null,
     stops.some((o, i) => tooLate(i)) ? el("small", { class: "rt-late" }, "Leaving now, " + stops.filter((o, i) => tooLate(i)).map(o => who(o) || ordNo(o.order)).join(", ") + " would arrive after the promised time. Move it up the route or send it by Burq.") : null,
-    stops.length ? el("small", { class: "sub" }, `${first} sees these stops in this order on the driver page. Each customer is told "on its way" when ${first} starts their stop.`) : null,
+    leaveBy && leaveBy > Date.now() && !stops.some((o, i) => tooLate(i)) ? el("small", { class: "rt-leave" }, `Leave the shop by ${fmtTime(new Date(leaveBy).toISOString())} to reach every timed stop on time (${legs.src === "google" ? "Google road times" : "estimated drive times"}, ${DWELL} minutes at each door).`) : null,
+    unmade.length ? el("small", { class: "sub" }, `${unmade.length} of ${stops.length} stop${stops.length === 1 ? " is" : "s are"} not made yet (${unmade.slice(0, 4).map(o => (who(o) || ordNo(o.order)).split(" ")[0]).join(", ")}${unmade.length > 4 ? "…" : ""}). The route can be planned and sent now; the driver app asks before starting a stop the shop has not marked ready.`) : null,
+    stops.length ? el("small", { class: "sub" }, same ? `${first} has exactly this route.` : `This is a draft: ${first} sees nothing new until you press the green button. Each customer is told "on its way" only when ${first} starts their stop.`) : null,
     rest.length ? [el("h3", { class: "rt-h" }, "Not on this route"), rest.map(o => line(o, null))] : null);
 }
 // Owner only (the database gives a driver's position to nobody else): where each shop driver was last seen, and what
@@ -1339,20 +1376,6 @@ function geoSay(g) {
   if (g.state === "asking") return { bad: ago(g.at) >= 2, text: "His phone is waiting for its first location fix" + (ago(g.at) >= 2 ? ` since ${when}.` : ".") };
   if (g.state === "weak") return { bad: true, text: "His phone cannot get a location fix right now." + heard };
   return { bad: true, text: `BT Driver is not following his phone although he has ${g.left} stop${g.left === 1 ? "" : "s"} left. Ask him to open the app.` + heard };
-}
-function driversNow(node) {
-  const geoOf = d => geoSay(GEO.rows.find(g => g.id === d.id));
-  const rows = home.drivers.filter(d => d.pos || (d.day && (d.day.stops || d.day.left)) || (geoOf(d) || {}).bad).map(d => {
-    const day = d.day || {}, mins = d.pos ? Math.round((Date.now() - new Date(d.pos.at)) / 60000) : null, say = geoOf(d);
-    const seen = !d.pos ? "Not sharing a location" : mins < 2 ? "Here right now" : mins < 60 ? `Seen ${mins} minutes ago (${fmtTime(d.pos.at)})` : `Last seen ${fmtTime(d.pos.at)}`;
-    return el("div", { class: "rt-row" }, el("span", { class: "dot " + (freshPos(d) ? "" : "old") }),
-      el("div", { class: "grow" }, el("b", {}, d.name), el("small", {}, seen), say && el("small", { class: "geo" + (say.bad ? " rt-late" : "") }, say.text),
-        el("small", {}, [day.left ? `${day.left} stop${day.left === 1 ? "" : "s"} left` : "", day.stops ? `${day.stops} delivered today` : "", day.miles > 0 ? `about ${day.miles} miles` : "",
-          day.first && day.last && day.last !== day.first ? `on the road ${fmtTime(day.first)} to ${fmtTime(day.last)}` : ""].filter(Boolean).join(" · "))),
-      d.pos && el("button", { class: "btn s q", type: "button", onclick: () => { const m = node._map; if (m) m.flyTo({ center: [d.pos.lng, d.pos.lat], zoom: 14 }); } }, "Show"),
-      d.pos && el("a", { class: "btn s q", href: `https://www.google.com/maps/search/?api=1&query=${d.pos.lat},${d.pos.lng}`, target: "_blank", rel: "noopener noreferrer" }, "Google Maps"));
-  });
-  return rows.length ? [el("h3", { class: "rt-h" }, "Your drivers"), rows, el("small", { class: "sub" }, "Only you see this. A driver is followed while he has stops left on his route and the BT Driver app is sharing; his phone shows a blue marker the whole time.")] : null;
 }
 // ------------------------------------------------------------------------------------------ Register (walk-in sales)
 // Owner 2026-11-30: ringing up a walk-in in Hana is slow because every item is typed. Here a sale is built with one-tap
@@ -1557,83 +1580,293 @@ views.register = { title: "Register", icon: "register", mount(box) {
       : null);
 } };
 
-views.deliveries = { title: "Deliveries", mount(box) {
-  this.ctl = el("div", { class: "row" }); this.map = el("div", { class: "map big" }); this.out = el("div", { class: "view", style: "padding:0" }); this.who = el("div", { class: "plan" }); this.key = el("div", { class: "mapkey" }); this.prog = el("div", { class: "dprogs" });
-  box.append(el("h1", {}, "Deliveries"), this.ctl, this.prog, el("div", { class: "grid2 dlv" }, this.out, el("div", { class: "card" }, el("h2", {}, "Routes and where everyone is right now"), this.map, this.key, this.who)));
+// ------------------------------------------------------------------------------------------ Delivery Center
+// (2026-12-04, the "BloomDesk UI and dispatch" brief.) One workspace instead of a long page: on a wide screen the
+// delivery queue is on the left and scrolls by itself, the map fills the right, and "Drivers and routes" sits under
+// the map. Counters are also filters; "Needs attention" shows only when something does; a row can be ticked and a
+// whole selection handed to a driver as a ROUTE DRAFT (reviewed, then sent with one button: nothing is assigned by a
+// tick or a drag alone). A pin and its row select each other. Narrow screens: Queue / Map / Drivers as tabs.
+// Everything shown is what the database holds: no position, arrival time or courier price is made up; a missing one
+// is said in words ("No time set", "Not on the map", "Last seen 1:29pm").
+const DC_WIDE = matchMedia("(min-width:1100px)");
+DC_WIDE.addEventListener("change", () => { if (home && route.view === "deliveries") { D.full = false; show(); } });
+try { const s = JSON.parse(localStorage.getItem("loop_dc") || "{}"); if (s.mode === "list") D.mode = "list"; if (s.drv === false) D.drv = false; if (["urgent", "driver", "zip"].includes(s.sort)) D.sort = s.sort; } catch (e) { /* nothing kept */ }
+const dcKeep = () => { try { localStorage.setItem("loop_dc", JSON.stringify({ mode: D.mode, drv: D.drv, sort: D.sort })); } catch (e) { /* private window */ } };
+const dlvDate = () => D.day === "today" ? home.today : D.day === "tomorrow" ? addDays(home.today, 1) : D.day;
+function dlvPick(v) {
+  const t = home.today; D.day = !v || v === t ? "today" : v === addDays(t, 1) ? "tomorrow" : v;
+  D.sel.clear(); D.f = ""; D.hot = ""; D.focus = ""; D.fit++; D.pane = "queue";
+  if (isDate(D.day)) { D.got = ""; loadDlvDay(); }
+  show();
+}
+// A picked day's finished deliveries are not in the 15-second feed: fetched for that one day, re-read with every refresh.
+async function loadDlvDay() {
+  const d = D.day; if (!isDate(d)) return;
+  try { const r = await call("dash_orders", { p_q: { by: "due", from: d, to: d, limit: 200 } }), sig = JSON.stringify(r.rows); if (D.day !== d) return;
+    if (D.got === d && D.sig === sig) return;
+    D.rows = r.rows; D.got = d; D.sig = sig; }
+  catch (e) { toast(e.message, true); }
+  if (route.view === "deliveries" && !typing()) views.deliveries.update();
+}
+const noDriver = o => open_(o) && (!o.delivery || burqDead(o));
+const ownDriver = o => o.delivery && o.delivery.provider === "own" && o.delivery.driver_id ? o.delivery.driver_id : null;
+const firstName = o => (who(o) || ordNo(o.order)).split(" ")[0];
+// Two separate answers per delivery: how far the flowers are (production) and where the delivery stands.
+const prodState = o => o.status === "received" ? ["Not started", "p0"] : o.status === "preparing" ? ["Being made", "p1"] : ["Made", "p2"];
+function dlvState(o) {
+  const d = o.delivery;
+  if (o.status === "delivered") return ["Delivered" + (o.delivered_at ? " " + fmtTime(o.delivered_at) : ""), "ok"];
+  if (o.problem === "failed") return ["Could not deliver", "bad"];
+  if (burqDead(o)) return ["Courier cancelled", "bad"];
+  if (burqLive(o)) return ["Burq: " + ((d.status || "booked").replace(/_/g, " ")) + (d.eta && o.status === "out" ? ", about " + fmtTime(d.eta) : ""), "bq"];
+  if (ownDriver(o)) return [(o.status === "out" ? "On route: " : "") + (d.driver || "Driver").split(" ")[0] + (d.stop ? ", stop " + d.stop : "") + (d.eta ? ", about " + fmtTime(d.eta) : ""), o.status === "out" ? "out" : "as"];
+  return ["No driver yet", "no"];
+}
+// What needs somebody's attention on this day, most serious first. [key, words, orders, serious]
+function dlvAttention(xs) {
+  const t = home.today, live = xs.filter(open_);
+  return [
+    ["failed", "could not be delivered", live.filter(o => o.problem === "failed"), true],
+    ["late", "running late", live.filter(o => o.problem === "delayed" || lateFor(o)), true],
+    ["courier", "courier cancelled", live.filter(burqDead), true],
+    ["stuck", `not out yet, and it is past ${LATE_HOUR - 12}pm`, live.filter(notOut), true],
+    ["overdue", "left over from an earlier day", live.filter(o => o.due_date && o.due_date < t), true],
+    ["price", "Burq price waiting for your OK", live.filter(o => o.burq && o.burq.state === "quoted"), false],
+    ["wrote", "driver wrote", xs.filter(o => o.chat && o.chat.drv > 0), false],
+    ["waiting", "made and waiting for a driver", live.filter(o => o.status === "ready" && noDriver(o)), false],
+    ["nomap", "not on the map", live.filter(o => !stopAt(o)), false]].filter(a => a[2].length);
+}
+// Hand some deliveries to a driver as a draft: his route as it stands, with the new stops added behind it in a
+// sensible order. Nothing changes for the driver until "Send route" is pressed in the draft.
+function dcDraft(driverId, add) {
+  const p = D.plan, cand = views.deliveries.cand || [], byId = new Map(cand.map(o => [o.id, o]));
+  if (!home.drivers.some(d => d.id === driverId)) return;
+  p.driver = driverId; p.day = D.day; p.legs = null;
+  const has = cand.filter(o => ownDriver(o) === driverId).sort((a, b) => (a.delivery.stop || 999) - (b.delivery.stop || 999)).map(o => o.id);
+  const extra = (add || []).filter(id => byId.has(id) && !has.includes(id));
+  if (!add) p.ids = null;      // no selection: the planner starts from his route, or proposes one
+  else { p.ids = [...has, ...bestRoute(extra.map(id => byId.get(id))).map(o => o.id)]; p.opt = !has.length; }
+  D.pane = "draft"; D.tab = "queue"; D.sel.clear(); D.focus = driverId; D.fit++; show();
+}
+function dcCloseDraft() { D.plan.driver = ""; D.plan.ids = null; D.plan.legs = null; D.pane = "queue"; D.focus = ""; D.fit++; show(); }
+
+views.deliveries = { title: "Deliveries", cls: "dc", mount(box) {
+  const S = this;
+  S.box = box;
+  S.date = el("input", { type: "date", "aria-label": "Pick any day", onchange: e => dlvPick(e.target.value), onclick: e => { try { e.target.showPicker(); } catch (x) { /* older browsers open it themselves */ } } });
+  S.dateText = el("span", {}, "Pick a day");
+  S.dateChip = el("label", { class: "chip daypick", title: "Pick any day" }, icon("today", 14), S.dateText, S.date);
+  S.days = el("div", { class: "chips dc-days" }); S.sub = el("span", { class: "sub dc-sub" });
+  S.modes = el("div", { class: "seg2", role: "group", "aria-label": "Layout" });
+  S.counts = el("div", { class: "dc-counts", role: "group", "aria-label": "Show only" }); S.attn = el("div", { class: "dc-attn" });
+  S.search = el("input", { type: "search", class: "in dc-search", placeholder: "Find name, address, ZIP…", "aria-label": "Find a delivery in this list", oninput: e => { D.q = e.target.value; S.update(); } });
+  S.sort = select([["urgent", "Most urgent first"], ["driver", "By driver"], ["zip", "By town and ZIP"]], D.sort, v => { D.sort = v; dcKeep(); S.update(); }, "Sort the list");
+  S.panes = el("div", { class: "seg2 dc-panes", role: "tablist", "aria-label": "Queue or route draft" });
+  S.bulk = el("div", { class: "dc-bulk" }); S.list = el("div", { class: "dc-list", "aria-live": "off" }); S.draft = el("div", { class: "dc-draft" });
+  S.qtop = el("div", { class: "dc-qtop" }, S.search, S.sort);
+  S.queue = el("section", { class: "dc-queue", "aria-label": "Delivery queue" }, S.panes, S.qtop, S.bulk, S.list, S.draft);
+  S.map = el("div", { class: "map dcmap" }); S.key = el("div", { class: "mapkey" }); S.info = el("div", { class: "dc-info" });
+  S.fitBtn = el("button", { class: "btn s q", type: "button", title: "Show every stop and driver for this day", onclick: () => { D.fit++; S.update(); } }, "Fit all");
+  S.fullBtn = el("button", { class: "btn s q", type: "button", onclick: () => { D.full = !D.full; S.update(); } });
+  S.mapBox = el("section", { class: "dc-mapbox", "aria-label": "Map of this day's deliveries" }, S.map, el("div", { class: "dc-mapbtns" }, S.fitBtn, S.fullBtn), S.info);
+  S.drvSum = el("span", { class: "dc-drvsum" });
+  S.drvHead = el("button", { class: "dc-drvhead", type: "button", onclick: () => { D.drv = !D.drv; dcKeep(); S.update(); } }, el("b", {}, "Drivers and routes"), S.drvSum, el("span", { class: "dc-chev", "aria-hidden": "true" }));
+  S.drvBody = el("div", { class: "dc-drvbody" });
+  S.drv = el("section", { class: "dc-drv", "aria-label": "Drivers and routes" }, S.drvHead, S.drvBody);
+  S.tabs = el("div", { class: "seg2 dc-tabs", role: "tablist", "aria-label": "Part of the screen" });
+  S.right = el("div", { class: "dc-right" }, el("div", { class: "dc-mapwrap" }, S.mapBox, S.key), S.drv);
+  S.work = el("div", { class: "dc-work" }, S.queue, S.right);
+  box.append(el("div", { class: "dc-head" }, el("h1", {}, "Deliveries"), S.days, S.dateChip, S.sub, el("div", { class: "grow" }), S.modes),
+    el("div", { class: "dc-bar" }, S.counts, S.attn), S.tabs, S.work);
+}, hover(id, on) { const m = this.map._mk && this.map._mk[id]; if (m) m.classList.toggle("hi", on); },
+pick(id) {      // a pin was clicked: first click finds its row, a second one opens the order (phones: opens at once)
+  if (D.hot === id || !DC_WIDE.matches) { D.hot = id; return openOrder(id); }
+  D.hot = id; if (D.pane === "draft" && !(D.plan.ids || []).includes(id)) D.pane = "queue";
+  this.update();
+  const row = this.list.querySelector(`[data-id="${id}"]`) || this.draft.querySelector(`[data-id="${id}"]`); if (row) row.scrollIntoView({ block: "nearest" });
 }, update() {
+  const S = this, t = home.today, day = dlvDate(), wide = DC_WIDE.matches, top = document.querySelector(".top");
   loadGeo();
-  this.who.replaceChildren(...(isOwner() ? [driversNow(this.map)].flat(2).filter(Boolean) : []));
-  const t = home.today, day = D.day === "today" ? t : addDays(t, 1);
+  if (top) S.box.style.setProperty("--top-h", top.offsetHeight + "px");
   if (D.plan.day !== D.day) { D.plan.day = D.day; D.plan.ids = null; }      // another day = another route
-  const xs = home.orders.filter(o => o.fulfil === "delivery" && o.status !== "cancelled" && (D.day === "today" ? (o.status === "delivered" || !o.due_date || o.due_date <= t) : o.due_date === day));
-  this.ctl.replaceChildren(chipRow([["today", "Today"], ["tomorrow", "Tomorrow"]], () => D.day, v => D.day = v), el("span", { class: "sub" }, `${xs.filter(open_).length} to go, ${xs.filter(o => o.status === "delivered").length} delivered`));
-  const row = o => el("div", { class: "tk", role: "button", tabindex: 0, onclick: () => openOrder(o.id) },
-    el("div", { class: "tags" }, chTag(o), stPill(o), open_(o) && o.delivery && o.delivery.provider === "own" && o.delivery.stop && el("span", { class: "tag" }, "Stop " + o.delivery.stop),
-      (o.problem || o.issue) && el("span", { class: "tag b" }, o.problem === "delayed" ? "Running late" : "Could not deliver"),
-      lateFor(o) ? el("span", { class: "tag b" }, lateFor(o)) : open_(o) && o.delivery && o.delivery.provider === "own" && o.delivery.eta && el("span", { class: "tag" }, "About " + fmtTime(o.delivery.eta)), el("span", { class: "when" }, [o.due_date !== day && open_(o) ? dayLabel(o.due_date) : "", o.due_window].filter(Boolean).join(" · "))),
-    el("b", {}, who(o) || ordNo(o.order)), el("small", {}, o.recipient ? [o.recipient.address, o.city, o.zip].filter(Boolean).join(", ") : "No address on this order"),
-    el("small", {}, [o.arrangement, ordNo(o.order)].filter(Boolean).join(" · ")),
-    burqDead(o) && el("span", { class: "tag b" }, "Courier cancelled"),
-    o.delivery && o.delivery.provider === "burq" && el("small", {}, "Burq: " + (o.delivery.status || "").replace(/_/g, " ") + (o.delivery.eta && o.status === "out" ? " · arriving " + fmtTime(o.delivery.eta) : "")),
-    isOwner() && o.courier_cost != null && el("small", {}, "Burq charged " + money(o.courier_cost / 100)),
-    canPlan(o) && el("div", { class: "acts" }, driverPick(o), burqLine(o, true), shopHas(o) && B("Take it back", () => takeBack(o), "s q", { title: "Takes it off this driver's route. It waits for a driver again." })),
-    // on its way with a shop driver: the same two ways out (the "on its way" step is undone first)
-    o.status === "out" && shopHas(o) && el("div", { class: "acts" }, givePick(o), B("Take it back", () => takeBack(o), "s q", { title: "Undoes \"on its way\" and takes it off this driver's route. It waits for a driver again." })));
-  const group = (title, list) => list.length ? el("section", { class: "col" }, el("h2", {}, title, el("span", {}, list.length)), list.map(row)) : null;
-  const live = xs.filter(open_), none = live.filter(o => !o.delivery || burqDead(o));
-  const mine = id => live.filter(o => o.delivery && o.delivery.provider === "own" && o.delivery.driver_id === id).sort((a, b) => (a.delivery.stop || 999) - (b.delivery.stop || 999));
-  const cand = live.filter(canPlan);
-  this.out.replaceChildren(...[(cand.length || D.plan.driver) && routePlanner(cand), group("Needs a driver or a courier", none), ...home.drivers.map(d => group(d.name, mine(d.id))), group("Burq couriers", live.filter(burqLive)),
-    group("Delivered", xs.filter(o => o.status === "delivered")), !xs.length && el("div", { class: "card empty" }, "No deliveries for this day yet.")].filter(Boolean));
-  // Website orders come with map coordinates (Shopify finds them); Hana stops get theirs in loop/sync.py (add_map_points).
-  // A route being planned is drawn as a line from the shop through its stops, and its stops carry their number.
-  const planned = D.plan.driver && D.plan.ids ? D.plan.ids : [], n = id => planned.indexOf(id) + 1;
+  // ---- the day's deliveries
+  const here = new Set(home.orders.map(o => o.id)), dlv = o => o.fulfil === "delivery" && o.status !== "cancelled";
+  const xs = D.day === "today" ? home.orders.filter(o => dlv(o) && (o.status === "delivered" || !o.due_date || o.due_date <= t))
+    : [...home.orders.filter(o => dlv(o) && o.due_date === day), ...(isDate(D.day) && D.got === day ? D.rows.filter(o => !here.has(o.id) && dlv(o)) : [])];
+  const live = xs.filter(open_), cand = S.cand = live.filter(canPlan), loading = isDate(D.day) && D.got !== day;
+  for (const id of [...D.sel]) if (!cand.some(o => o.id === id)) D.sel.delete(id);      // delivered, cancelled or given to Burq meanwhile
+  if (D.pane === "draft" && !D.plan.driver) D.pane = "queue";
+  // ---- header: day, counters (also filters), what needs attention
+  S.days.replaceChildren(
+    el("button", { class: "chip dc-step", type: "button", title: "The day before", "aria-label": "The day before", onclick: () => dlvPick(addDays(day, -1)) }, "‹"),
+    ...[["today", "Today"], ["tomorrow", "Tomorrow"]].map(([v, text]) => el("button", { class: "chip", type: "button", "aria-pressed": String(D.day === v), onclick: () => dlvPick(v === "today" ? t : addDays(t, 1)) }, text)),
+    el("button", { class: "chip dc-step", type: "button", title: "The day after", "aria-label": "The day after", onclick: () => dlvPick(addDays(day, 1)) }, "›"));
+  if (document.activeElement !== S.date) S.date.value = isDate(D.day) ? D.day : "";
+  S.dateChip.classList.toggle("on", isDate(D.day)); S.dateText.textContent = isDate(D.day) ? fmtDate(D.day) : "Pick a day";
+  S.sub.textContent = new Date(day + "T12:00:00").toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" }) + (loading ? " · loading…" : "");
+  const FIL = { none: noDriver, ready: o => o.status === "ready", out: o => o.status === "out", done: o => o.status === "delivered" };
+  const attn = dlvAttention(xs), attnOf = Object.fromEntries(attn.map(a => [a[0], a[2]]));
+  if (D.f.startsWith("a:") && !attnOf[D.f.slice(2)]) D.f = "";
+  const setF = v => { D.f = D.f === v ? "" : v; D.fit++; S.update(); };
+  S.counts.replaceChildren(...[["", "Scheduled", xs.length], ["none", "Unassigned", xs.filter(FIL.none).length], ["ready", "Ready", xs.filter(FIL.ready).length], ["out", "On route", xs.filter(FIL.out).length], ["done", "Delivered", xs.filter(FIL.done).length]]
+    .map(([v, text, n]) => el("button", { class: "dc-c" + (v === "none" && n ? " warn" : ""), type: "button", "aria-pressed": String(D.f === v), title: v ? `Show only: ${text.toLowerCase()}` : "Show every delivery of this day", onclick: () => { D.f = v; D.fit++; S.update(); } }, el("b", {}, n), el("span", {}, text))));
+  const geoBad = isOwner() ? home.drivers.map(d => [d, geoSay(GEO.rows.find(g => g.id === d.id))]).filter(x => x[1] && x[1].bad) : [];
+  const chips = [
+    ...attn.map(([k, words, list, bad]) => el("button", { class: "dc-a" + (bad ? " bad" : ""), type: "button", "aria-pressed": String(D.f === "a:" + k), title: list.slice(0, 8).map(label).join(", ") + (list.length > 8 ? "…" : ""),
+      onclick: () => list.length === 1 && D.f !== "a:" + k ? (D.hot = list[0].id, openOrder(list[0].id)) : setF("a:" + k) }, el("b", {}, list.length), " " + words + (list.length === 1 ? ": " + firstName(list[0]) : ""))),
+    ...geoBad.map(([d]) => el("button", { class: "dc-a bad", type: "button", title: "Open Drivers and routes", onclick: () => { D.drv = true; D.tab = "drivers"; S.update(); S.drv.scrollIntoView({ block: "nearest" }); } }, `${d.name.split(" ")[0]}'s phone is not sharing its location`))];
+  const room = wide ? 4 : 0, cut = chips.length > room + (wide ? 1 : 0) && !D.allAttn, serious = attn.some(a => a[3]) || geoBad.length > 0;
+  S.attn.replaceChildren(...(chips.length ? [wide && el("span", { class: "dc-al" }, "Needs attention"), ...(cut ? chips.slice(0, room) : chips),
+    (cut || D.allAttn) && el("button", { class: "dc-a dc-amore" + (!wide && cut && serious ? " bad" : ""), type: "button", "aria-expanded": String(!cut), onclick: () => { D.allAttn = !D.allAttn; S.update(); } },
+      cut ? (wide ? `+ ${chips.length - room} more` : `Needs attention (${chips.length})`) : "Show fewer")] : []));
+  // ---- layout switches
+  const mode = wide ? D.mode : "dispatch";
+  S.modes.hidden = !wide;
+  S.modes.replaceChildren(...[["dispatch", "Dispatch", "Queue and map side by side"], ["list", "List", "The queue across the whole screen, without the map"]].map(([v, text, tip]) =>
+    el("button", { type: "button", "aria-pressed": String(mode === v), title: tip, onclick: () => { D.mode = v; D.full = false; D.fit++; dcKeep(); S.update(); } }, text)));
+  S.tabs.hidden = wide;
+  S.tabs.replaceChildren(...[["queue", `Queue (${xs.length})`], ["map", "Map"], ["drivers", "Drivers"]].map(([v, text]) =>
+    el("button", { type: "button", role: "tab", "aria-selected": String(D.tab === v), onclick: () => { D.tab = v; D.fit++; S.update(); } }, text)));
+  S.work.className = "dc-work " + mode + (D.full ? " full" : ""); S.work.dataset.tab = D.tab;
+  S.box.classList.toggle("dc-tall", wide);
+  // ---- the queue
+  const q = D.q.trim().toLowerCase(), hay = o => [who(o), o.recipient && o.recipient.address, o.city, o.zip, ordNo(o.order), o.arrangement, o.delivery && o.delivery.driver].filter(Boolean).join(" ").toLowerCase();
+  let rows = xs.filter(o => (D.f.startsWith("a:") ? attnOf[D.f.slice(2)].includes(o) : !D.f || FIL[D.f](o)) && (!q || hay(o).includes(q)));
+  const trouble = new Set(attn.filter(a => a[3]).flatMap(a => a[2].map(o => o.id)));
+  const ST_RANK = { ready: 0, preparing: 1, received: 2, out: 3 }, due = o => deadline(o) || (windowRank(o) === 3 ? 9e15 : 8e15);
+  const cmp = { urgent: (a, b) => (open_(b) - open_(a)) || (trouble.has(b.id) - trouble.has(a.id)) || (open_(a) ? due(a) - due(b) || ST_RANK[a.status] - ST_RANK[b.status] : String(b.delivered_at || "").localeCompare(String(a.delivered_at || ""))) || who(a).localeCompare(who(b)),
+    driver: (a, b) => (open_(b) - open_(a)) || dlvGroup(a).localeCompare(dlvGroup(b)) || ((a.delivery && a.delivery.stop) || 999) - ((b.delivery && b.delivery.stop) || 999) || due(a) - due(b),
+    zip: (a, b) => (open_(b) - open_(a)) || String(a.zip || "~").localeCompare(String(b.zip || "~")) || String(a.city || "").localeCompare(String(b.city || "")) || who(a).localeCompare(who(b)) };
+  const dlvGroup = o => !open_(o) ? "~Delivered" : noDriver(o) ? " No driver yet" : burqLive(o) ? "Burq couriers" : (o.delivery.driver || "Driver");
+  rows = rows.slice().sort(cmp[D.sort] || cmp.urgent);
+  const timeTag = o => { const by = deadline(o), w = o.due_window, other = o.due_date !== day && open_(o) ? dayLabel(o.due_date) + " · " : "";
+    if (!open_(o)) return null;
+    return by ? el("span", { class: "dq-t timed", title: "Promised by this time" }, other + "By " + hourName(by)) : w ? el("span", { class: "dq-t", title: "The time the customer chose" }, other + w)
+      : el("span", { class: "dq-t none", title: "This order has no delivery time on it. It is not guessed." }, other + "No time set"); };
+  const qcard = o => {
+    const can = canPlan(o), on = D.sel.has(o.id), pr = prodState(o), ds = dlvState(o), tel = o.recipient && o.recipient.phone, stuck = notOut(o), late = lateFor(o);
+    return el("div", { class: "tk dq" + (on ? " sel" : "") + (D.hot === o.id ? " hot" : "") + (trouble.has(o.id) ? " bad" : "") + (open_(o) ? "" : " done"), "data-id": o.id, role: "button", tabindex: 0, draggable: can && wide ? "true" : null,
+      "aria-label": `${label(o)}. ${open_(o) ? pr[0] + ". " : ""}${ds[0]}. Open this order`,
+      onclick: () => { D.hot = o.id; openOrder(o.id); }, onmouseenter: () => S.hover(o.id, true), onmouseleave: () => S.hover(o.id, false), onfocus: () => S.hover(o.id, true), onblur: () => S.hover(o.id, false),
+      ondragstart: e => { const ids = on ? [...D.sel] : [o.id]; e.dataTransfer.setData("text/plain", ids.join(",")); e.dataTransfer.effectAllowed = "move"; S.dragging = ids; S.work.classList.add("dragging"); },
+      ondragend: () => { S.dragging = null; S.work.classList.remove("dragging"); } },
+      can ? el("label", { class: "dq-ck", title: "Tick to put this stop on a route", onclick: e => e.stopPropagation() }, el("input", { type: "checkbox", checked: on, "aria-label": "Select " + label(o), onclick: e => e.stopPropagation(),
+        onchange: e => { if (e.target.checked) D.sel.add(o.id); else D.sel.delete(o.id); S.update(); } }))
+        : el("span", { class: "dq-ck g", "aria-hidden": "true" }, o.status === "delivered" ? "✓" : o.status === "out" ? "➜" : burqLive(o) ? "B" : ""),
+      el("div", { class: "dq-m" },
+        el("div", { class: "dq-1" }, el("b", {}, who(o) || ordNo(o.order)), timeTag(o)),
+        el("small", { class: "dq-2" }, o.recipient && o.recipient.address ? [o.recipient.address, o.city, o.zip].filter(Boolean).join(", ") : "No address on this order"),
+        el("div", { class: "dq-3" }, chTag(o), el("small", {}, [o.arrangement, ordNo(o.order)].filter(Boolean).join(" · "))),
+        el("div", { class: "dq-4" }, open_(o) && el("span", { class: "ps " + pr[1], title: "Production: how far the flowers are" }, pr[0]), el("span", { class: "ds " + ds[1], title: "Delivery: who has it and where it stands" }, ds[0]),
+          o.problem === "delayed" && el("span", { class: "tag b" }, "Running late"), late && el("span", { class: "tag b" }, late), stuck && el("span", { class: "tag b" }, "Not out yet"),
+          open_(o) && !stopAt(o) && el("span", { class: "tag w", title: "This address has no point on the map yet, so it has no pin and counts as a guess in route distances." }, "Not on the map"),
+          o.chat && o.chat.drv > 0 && el("span", { class: "tag b" }, "Driver wrote"), isOwner() && o.courier_cost != null && el("small", {}, "Burq charged " + money(o.courier_cost / 100))),
+        open_(o) && el("div", { class: "dq-5", onclick: e => e.stopPropagation() },
+          can && driverPick(o), can && burqLine(o, true), o.status === "out" && shopHas(o) && givePick(o),
+          shopHas(o) && B("Take it back", () => takeBack(o), "s q", { title: o.status === "out" ? "Undoes \"on its way\" and takes it off this driver's route. It waits for a driver again." : "Takes it off this driver's route. It waits for a driver again." }),
+          tel && el("a", { class: "btn s q dq-call", href: "tel:" + tel, title: "Call the recipient: " + phoneNice(tel), "aria-label": "Call " + (who(o) || "the recipient") }, icon("phone", 14), el("span", {}, "Call")))));
+  };
+  const selectable = rows.filter(canPlan), allOn = selectable.length > 0 && selectable.every(o => D.sel.has(o.id)), nSel = D.sel.size;
+  S.bulk.replaceChildren(
+    el("label", { class: "check dc-all" }, el("input", { type: "checkbox", checked: allOn, disabled: !selectable.length, "aria-label": "Select every delivery shown that can go on a route",
+      onchange: e => { for (const o of selectable) { if (e.target.checked) D.sel.add(o.id); else D.sel.delete(o.id); } S.update(); } }), el("span", {}, nSel ? `${nSel} selected` : selectable.length ? `Select all (${selectable.length})` : "Nothing to select")),
+    nSel > 0 && el("select", { class: "in dc-give", "aria-label": `Put the ${nSel} selected on a route for a driver`, disabled: busy, onchange: e => e.target.value && dcDraft(e.target.value, [...D.sel]) },
+      el("option", { value: "" }, `Route for… (${nSel})`), home.drivers.map(d => el("option", { value: d.id }, d.name))),
+    nSel > 0 && B("Clear", () => { D.sel.clear(); S.update(); }, "s q"),
+    !nSel && el("small", { class: "sub dc-hint" }, wide ? "Tick stops, or drag one onto a driver, to draft a route." : "Tick stops to draft a route."));
+  const head = (text, n) => el("h3", { class: "dq-h" }, text, el("span", {}, n));
+  const out = [];
+  if (D.sort === "driver") { let g = null; for (const o of rows) { const k = dlvGroup(o).replace(/^[ ~]/, ""); if (k !== g) { g = k; out.push(head(k, rows.filter(x => dlvGroup(x).replace(/^[ ~]/, "") === k).length)); } out.push(qcard(o)); } }
+  else { const done = rows.filter(o => !open_(o)); out.push(...rows.filter(open_).map(qcard)); if (done.length) out.push(head("Delivered", done.length), ...done.map(qcard)); }
+  const keepY = S.list.scrollTop;
+  S.list.replaceChildren(...(out.length ? out : [el("div", { class: "empty dc-empty" }, loading ? "Loading this day…" : !xs.length ? "No deliveries for this day yet." : "Nothing matches. ", xs.length && !loading ? B("Show all", () => { D.f = ""; D.q = ""; S.search.value = ""; S.update(); }, "s q") : null)]));
+  S.list.scrollTop = keepY;
+  // ---- queue or route draft
+  const drv = home.drivers.find(d => d.id === D.plan.driver), draftOn = D.pane === "draft" && !!drv;
+  S.panes.hidden = !drv;
+  S.panes.replaceChildren(...[["queue", `Queue (${rows.length})`], ["draft", "Route draft" + (drv ? ": " + drv.name.split(" ")[0] : "")]].map(([v, text]) =>
+    el("button", { type: "button", role: "tab", "aria-selected": String(D.pane === v), onclick: () => { D.pane = v; S.update(); } }, text)));
+  S.qtop.hidden = S.bulk.hidden = S.list.hidden = draftOn; S.draft.hidden = !draftOn;
+  S.draft.replaceChildren(...(draftOn ? [routePlanner(cand)] : []));
+  // ---- drivers and routes (and the lines for the map)
+  const planned = drv && D.plan.ids ? D.plan.ids : [], n = id => planned.indexOf(id) + 1;
   const path = planned.map(id => live.find(o => o.id === id)).filter(o => o && stopAt(o)).map(o => [stopAt(o).lat, stopAt(o).lng]);
-  // Along the real roads once Google has answered for exactly these stops in this order; straight lines until then.
   const lg = D.plan.legs, road = planned.length && lg && lg.road && lg.key === planned.join(",") ? lg.road : null;
-  // Every shop driver with stops this day gets his whole route as a line in his colour; a route being planned for a
-  // driver is drawn in place of his line. Finished stops stay on the map as green pins with a tick.
-  const own = o => o.delivery && o.delivery.provider === "own" && o.delivery.driver_id ? o.delivery.driver_id : null, first = o => (who(o) || ordNo(o.order)).split(" ")[0];
-  const routeOf = id => { const all = xs.filter(o => own(o) === id);
+  const sentAs = planned.length && planned.every((id, i) => { const o = live.find(x => x.id === id); return o && ownDriver(o) === drv.id && o.delivery.stop === i + 1; });
+  const routeOf = id => { const all = xs.filter(o => ownDriver(o) === id);
     return [...all.filter(o => o.status === "delivered").sort((a, b) => String(a.delivered_at || "").localeCompare(String(b.delivered_at || ""))), ...all.filter(open_).sort((a, b) => (a.delivery.stop || 999) - (b.delivery.stop || 999))]; };
-  const lines = [], num = {}, keys = [], progs = [];
+  const lines = [], num = {}, keys = [], cards = [], sums = [];
+  const drop = id => ({ ondragover: e => { if (S.dragging) { e.preventDefault(); e.currentTarget.classList.add("over"); } }, ondragleave: e => e.currentTarget.classList.remove("over"),
+    ondrop: e => { e.preventDefault(); e.currentTarget.classList.remove("over"); const ids = S.dragging || []; S.dragging = null; S.work.classList.remove("dragging"); if (ids.length) dcDraft(id, ids); } });
   for (const d of home.drivers) {
-    const c = driverColor(d.id), planning = D.plan.driver === d.id && planned.length, stops = routeOf(d.id);
+    const c = driverColor(d.id), planning = drv && drv.id === d.id && planned.length, stops = routeOf(d.id), dim = !!D.focus && D.focus !== d.id, name = d.name.split(" ")[0];
     stops.forEach((o, i) => { num[o.id] = i + 1; });
-    if (planning) { const pts = road || (path.length ? [[SHOP_AT.lat, SHOP_AT.lng], ...path] : []); if (pts.length > 1) lines.push({ pts, color: c }); }
+    if (planning) { const pts = road || (path.length ? [[SHOP_AT.lat, SHOP_AT.lng], ...path] : []); if (pts.length > 1) lines.push({ pts, color: c, draft: !sentAs, dim }); }
     else if (stops.length) { const rd = driverRoad(d.id + "|" + D.day, stops.filter(o => o.recipient && o.recipient.address));
-      lines.push({ pts: rd || [[SHOP_AT.lat, SHOP_AT.lng], ...stops.filter(stopAt).map(o => [stopAt(o).lat, stopAt(o).lng])], color: c }); }
-    if (stops.length || planning) { const done = stops.filter(o => o.status === "delivered").length;
-      keys.push(el("span", {}, el("i", { class: "ln", style: "background:" + c }), `${d.name.split(" ")[0]}: ${planning ? "route being planned" : `${done} of ${stops.length} delivered`}`)); }
-    // One line per driver above the map (owner, 2026-12-03: "Rohit: stop 2 of 3, next about 1:35pm"): which stop he is
-    // on, a bar with one piece per stop, and a red line if a timed stop will be late or one could not be delivered.
-    if (stops.length) {
-      const n = stops.length, done = stops.filter(o => o.status === "delivered"), left = stops.filter(open_), failed = left.filter(o => o.problem === "failed");
-      const out = left.find(o => o.status === "out" && o.problem !== "failed"), nxt = out || left.find(o => o.problem !== "failed");
-      const soon = o => o.delivery && o.delivery.eta && new Date(o.delivery.eta).getTime() > Date.now() - 5 * 60000 ? ", about " + fmtTime(o.delivery.eta) : "";
-      const lastAt = done.length ? done[done.length - 1].delivered_at : null;
-      const text = out ? `Stop ${stops.indexOf(out) + 1} of ${n}: on the way to ${first(out)}${soon(out)}`
-        : nxt ? (done.length ? `${done.length} of ${n} delivered · next: ${first(nxt)}${soon(nxt)}` : `Not started · ${n} stop${n === 1 ? "" : "s"}, first: ${first(nxt)}`)
-        : (failed.length ? `${done.length} of ${n} delivered` : n === 1 ? "Delivered" : `All ${n} delivered`) + (lastAt ? ` · last at ${fmtTime(lastAt)}` : "");
-      const late = left.map(o => lateFor(o) && `${first(o)}: ${lateFor(o)}`).find(Boolean);
-      const warn = [failed.length && `${failed.length} could not be delivered (${failed.map(first).join(", ")})`, late].filter(Boolean).join(" · ");
-      const go = nxt || failed[0] || stops[n - 1];
-      progs.push(el("button", { class: "dprog" + (warn ? " w" : ""), type: "button", "aria-label": `${d.name}: ${text}${warn ? ". " + warn : ""}. Open that order`, onclick: () => openOrder(go.id) },
-        el("span", { class: "dp-top" }, el("i", { class: "dp-dot", style: "background:" + c }), el("b", {}, d.name.split(" ")[0]), el("span", {}, text)),
-        el("span", { class: "dp-bar", "aria-hidden": "true" }, stops.map(o => el("i", { class: o.status === "delivered" ? "done" : o.problem === "failed" ? "bad" : o === out ? "now" : "", style: o === out ? "background:" + c : null }))),
-        warn && el("small", { class: "rt-late" }, warn)));
-    }
+      lines.push({ pts: rd || [[SHOP_AT.lat, SHOP_AT.lng], ...stops.filter(stopAt).map(o => [stopAt(o).lat, stopAt(o).lng])], color: c, dim }); }
+    const cnt = stops.length, done = stops.filter(o => o.status === "delivered"), left = stops.filter(open_), failed = left.filter(o => o.problem === "failed");
+    const outNow = left.find(o => o.status === "out" && o.problem !== "failed"), nxt = outNow || left.find(o => o.problem !== "failed");
+    const soon = o => o.delivery && o.delivery.eta && new Date(o.delivery.eta).getTime() > Date.now() - 5 * 60000 ? ", about " + fmtTime(o.delivery.eta) : "";
+    const lastAt = done.length ? done[done.length - 1].delivered_at : null;
+    const text = !cnt ? "" : outNow ? `Stop ${stops.indexOf(outNow) + 1} of ${cnt}: on the way to ${firstName(outNow)}${soon(outNow)}`
+      : nxt ? (done.length ? `${done.length} of ${cnt} delivered · next: ${firstName(nxt)}${soon(nxt)}` : `Not started · ${cnt} stop${cnt === 1 ? "" : "s"}, first: ${firstName(nxt)}`)
+      : (failed.length ? `${done.length} of ${cnt} delivered` : cnt === 1 ? "Delivered" : `All ${cnt} delivered`) + (lastAt ? ` · last at ${fmtTime(lastAt)}` : "");
+    const late = left.map(o => lateFor(o) && `${firstName(o)}: ${lateFor(o)}`).find(Boolean);
+    const warn = [failed.length && `${failed.length} could not be delivered (${failed.map(firstName).join(", ")})`, late].filter(Boolean).join(" · ");
+    const goTo = nxt || failed[0] || stops[cnt - 1];
+    if (cnt || planning) keys.push(el("span", {}, el("i", { class: "ln" + (planning && !sentAs ? " draft" : ""), style: "--c:" + c }), planning && !sentAs ? `${name}: draft, not sent` : name));
+    sums.push(cnt ? `${name} ${done.length}/${cnt}` : null);
+    // where he is: the owner alone is given positions; said plainly when there is none or it is old
+    const say = isOwner() ? geoSay(GEO.rows.find(g => g.id === d.id)) : null, mins = d.pos ? Math.round((Date.now() - new Date(d.pos.at)) / 60000) : null;
+    const seen = !isOwner() ? null : !d.pos ? (cnt ? "No location from his phone" : null) : mins < 2 ? "Here right now" : mins < 20 ? `Seen ${mins} minutes ago (${fmtTime(d.pos.at)})` : `Last seen ${fmtTime(d.pos.at)}: too old to show as live`;
+    const day_ = d.day || {};
+    cards.push(el("div", { class: "dcd" + (warn ? " w" : "") + (D.focus === d.id ? " on" : ""), ...drop(d.id) },
+      el("div", { class: "dcd-top" }, el("i", { class: "dp-dot", style: "background:" + c }), el("b", {}, d.name), !cnt && el("span", { class: "dcd-n" }, "no stops this day"),
+        el("span", { class: "grow" }),
+        cnt > 0 && el("button", { class: "btn s q", type: "button", "aria-pressed": String(D.focus === d.id), title: D.focus === d.id ? "Show every route again" : `Show only ${name}'s route on the map`, onclick: () => { D.focus = D.focus === d.id ? "" : d.id; D.fit++; if (!wide) D.tab = "map"; S.update(); } }, D.focus === d.id ? "Show all" : "On map"),
+        el("button", { class: "btn s " + (D.sel.size ? "p" : "q"), type: "button", disabled: busy, title: `Open ${name}'s route as a draft: add, remove or reorder stops, then send it`, onclick: () => dcDraft(d.id, D.sel.size ? [...D.sel] : null) }, D.sel.size ? `Add ${D.sel.size} selected` : cnt ? "Edit route" : "Plan a route")),
+      cnt > 0 && el("button", { class: "dcd-go", type: "button", "aria-label": `${d.name}: ${text}. Open that order`, onclick: () => openOrder(goTo.id) }, el("span", {}, text),
+        el("span", { class: "dp-bar", "aria-hidden": "true" }, stops.map(o => el("i", { class: o.status === "delivered" ? "done" : o.problem === "failed" ? "bad" : o === outNow ? "now" : "", style: o === outNow ? "background:" + c : null })))),
+      warn && el("small", { class: "rt-late" }, warn),
+      seen && el("small", { class: "dcd-geo" + (d.pos && !freshPos(d) ? " old" : "") }, seen, d.pos && el("a", { href: `https://www.google.com/maps/search/?api=1&query=${d.pos.lat},${d.pos.lng}`, target: "_blank", rel: "noopener noreferrer" }, "Google Maps")),
+      say && el("small", { class: "dcd-geo" + (say.bad ? " rt-late" : "") }, say.text),
+      isOwner() && (day_.miles > 0 || (day_.first && day_.last && day_.last !== day_.first)) && D.day === "today" && el("small", { class: "dcd-geo" }, [day_.miles > 0 ? `about ${day_.miles} miles today` : "", day_.first && day_.last && day_.last !== day_.first ? `on the road ${fmtTime(day_.first)} to ${fmtTime(day_.last)}` : ""].filter(Boolean).join(" · ")),
+      el("small", { class: "dcd-drop", "aria-hidden": "true" }, `Drop here to draft a route for ${name}`)));
   }
-  this.prog.replaceChildren(...progs);
-  const ring = o => own(o) ? driverColor(own(o)) : burqLive(o) ? "#2a78d6" : "#4F5E57";
-  const pinName = o => { const k = planned.length && n(o.id) ? n(o.id) : num[o.id]; return (k ? k + " · " : "") + first(o); };
-  const stopsOn = xs.filter(o => o.recipient && o.recipient.lat);
-  this.key.replaceChildren(...keys, el("span", {}, el("i", { class: "pin done" }, "✓"), "Delivered"), el("span", {}, el("i", { class: "pin" }), "Still to do (ring = whose stop)"),
-    el("span", {}, el("i", { class: "pin b" }), "Burq courier"), !keys.length && el("span", { class: "sub" }, "A driver's route shows here as a coloured line once he has stops."));
-  drawMap(this.map, [...stopsOn.filter(o => o.status === "delivered").map(o => ({ lat: o.recipient.lat, lng: o.recipient.lng, label: pinName(o), cls: "done" })),
-    ...stopsOn.filter(open_).map(o => ({ lat: o.recipient.lat, lng: o.recipient.lng, label: pinName(o), cls: "stop", color: ring(o) })), ...livePoints()],
-    lines, { pad: 70, maxZoom: 13 });
+  const bq = xs.filter(o => o.delivery && o.delivery.provider === "burq"), bqOut = bq.filter(o => burqLive(o) && open_(o));
+  if (bq.length) { cards.push(el("div", { class: "dcd bq" }, el("div", { class: "dcd-top" }, el("i", { class: "dp-dot", style: "background:#2a78d6" }), el("b", {}, "Burq couriers")),
+      el("small", { class: "dcd-geo" }, `${bqOut.length} booked or on the way · ${bq.filter(o => o.status === "delivered").length} delivered`),
+    bqOut.map(o => el("button", { class: "dcd-go", type: "button", onclick: () => openOrder(o.id) }, el("span", {}, `${firstName(o)}: ${dlvState(o)[0].replace(/^Burq: /, "")}`)))));
+    sums.push(`Burq ${bqOut.length}`); }
+  S.drvHead.setAttribute("aria-expanded", String(D.drv)); S.drv.classList.toggle("shut", !D.drv);
+  S.drvSum.textContent = sums.filter(Boolean).join(" · ") || "nobody has stops yet";
+  S.drvBody.hidden = wide && !D.drv;
+  S.drvBody.replaceChildren(...cards, !home.drivers.length && el("p", { class: "sub" }, "No drivers yet. Add one under Team."),
+    el("small", { class: "sub dcd-foot" }, isOwner() ? "Only you see where a driver is. A driver is followed while he has stops left and the BT Driver app is sharing." : "Where a driver is right now is shown to the owner only."));
+  // ---- the map
+  const showMap = wide ? mode === "dispatch" : D.tab === "map";
+  const ring = o => ownDriver(o) ? driverColor(ownDriver(o)) : burqLive(o) ? "#2a78d6" : "#4F5E57";
+  const pinNo = o => planned.length && n(o.id) ? n(o.id) : num[o.id];
+  const pinName = o => { const k = pinNo(o), by = open_(o) && deadline(o); return (k ? k + " · " : "") + firstName(o) + (by ? " · by " + hourName(by) : ""); };
+  const shown = new Set(rows.map(o => o.id)), faded = o => (D.focus && ownDriver(o) !== D.focus && !(planned.includes(o.id))) || ((D.f || q) && !shown.has(o.id));
+  const stopsOn = xs.filter(o => o.recipient && o.recipient.lat), noPin = live.filter(o => !stopAt(o));
+  // many stops: a pin carries only its stop number, and its name when pointed at or selected (names would bury the map)
+  const crowded = stopsOn.length > 8, short = o => crowded ? { short: pinNo(o) ? String(pinNo(o)) : "" } : {};
+  const pts = [...stopsOn.filter(o => o.status === "delivered").map(o => ({ id: o.id, lat: o.recipient.lat, lng: o.recipient.lng, label: pinName(o), ...short(o), cls: "done", dim: faded(o), sel: D.hot === o.id })),
+    ...stopsOn.filter(open_).map(o => ({ id: o.id, lat: o.recipient.lat, lng: o.recipient.lng, label: pinName(o), ...short(o), cls: "stop", color: ring(o), dim: faded(o), sel: D.hot === o.id,
+      mark: trouble.has(o.id) ? "warn" : deadline(o) ? "timed" : "" })), ...livePoints()];
+  const want = pts.filter(p => p.id ? !p.dim : !D.focus);
+  S.fullBtn.textContent = D.full ? "Back to the queue" : "Full screen"; S.fullBtn.title = D.full ? "Show the queue and the drivers again (Esc)" : "Let the map fill the whole window";
+  const hot = D.hot && xs.find(o => o.id === D.hot);
+  S.info.replaceChildren(...(D.focus && home.drivers.find(d => d.id === D.focus) ? [el("span", {}, `Showing ${home.drivers.find(d => d.id === D.focus).name.split(" ")[0]}'s route`), B("Show all", () => { D.focus = ""; D.fit++; S.update(); }, "s q")]
+    : hot ? [el("span", {}, el("b", {}, who(hot) || ordNo(hot.order)), " · " + dlvState(hot)[0]), B("Open", () => openOrder(hot.id), "s p"), B("✕", () => { D.hot = ""; S.update(); }, "s q", { "aria-label": "Clear the selection", title: "Clear the selection" })] : []));
+  S.info.hidden = !S.info.childNodes.length;
+  S.key.replaceChildren(...keys, el("span", {}, el("i", { class: "pin" }), "No driver"), el("span", { title: "A stop promised by a time. Its label says by when." }, el("i", { class: "pin timed" }), "Timed"), el("span", {}, el("i", { class: "pin warn" }, "!"), "Late or failed"),
+    el("span", {}, el("i", { class: "pin done" }, "✓"), "Delivered"), el("span", {}, el("i", { class: "pin b" }), "Burq"),
+    noPin.length > 0 && !wide && el("button", { class: "dc-nomap", type: "button", onclick: () => { D.f = "a:nomap"; D.tab = "queue"; S.update(); } }, `${noPin.length} address${noPin.length === 1 ? " is" : "es are"} not on the map`));
+  if (showMap) drawMap(S.map, pts, lines, { pad: 70, maxZoom: 13, pick: id => S.pick(id), fitKey: [D.day, D.got, D.fit, mode, wide ? "" : D.tab, D.full].join("|"), fit: want.length ? want : null });
 } };
+addEventListener("keydown", e => { if (e.key === "Escape" && D.full && route.view === "deliveries" && !route.order && !document.querySelector(".modal,.lightbox")) { D.full = false; views.deliveries.update(); } });
 
 // "Burq it": ask the shop PC for Burq's price, show it, book on one confirm. Nothing is booked without that confirm.
 // One question before anything is asked of Burq (owner, 2026-12-01): since the cheapest courier up to $18 is booked
