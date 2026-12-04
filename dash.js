@@ -407,23 +407,32 @@ views.today = { title: "Today", mount(box) {
       : [(picked || T.day === "tomorrow") && stat(done.length, "Done"), stat(live.filter(inDay).length + done.length, picked && T.got !== picked ? "Orders (loading…)" : "Orders in all")]).filter(Boolean));
   this.rest(t, all, home.orders.filter(open_), inDay, picked, due);       // the warnings and chip counts always look at everything open
 }, rest(t, all, live, inDay, picked, due) {
+  loadSeen();
   const stuck = live.filter(notOut), late = live.filter(o => o.due_date && o.due_date < t), trouble = live.filter(o => o.problem || o.issue), h = health(), quotes = live.filter(o => o.burq && o.burq.state === "quoted");
-  const A = (text, fn, bad) => el("button", { type: "button", class: bad ? "bad" : "", onclick: fn }, text);
+  // One notice = what it says (a tap opens it) + "Seen" where it is about an order. Seen = known about, not solved: it
+  // stays listed, quietly and behind the new ones, until the thing itself is fixed.
+  const A = (text, fn, bad, keys, extra) => { const seen = isSeen(keys), by = seen && (SEEN.map[keys[0]] || {}).by;
+    return el("div", { class: "an" + (seen ? " seen" : bad ? " bad" : "") }, el("button", { type: "button", class: "an-t", onclick: fn }, text, seen && el("small", {}, " · seen" + (by ? " by " + by : ""))), extra || null,
+      keys && keys.length ? el("button", { type: "button", class: "an-s", title: seen ? "Show this as new again" : "I have seen this: keep it listed, quietly, until it is fixed", onclick: () => markSeen(keys, !seen) }, seen ? "Not seen" : "Seen") : null); };
   const notes = [
     h.late && A(`The shop PC has not sent orders for ${Math.round(Math.min(h.age("orders"), 999))} min. Is it on?`, systemBox, true),
     !h.late && h.hana && A("The Hana feed is behind: phone and walk-in orders may be missing.", systemBox),
     home.pending_devices > 0 && A(`${home.pending_devices} device${home.pending_devices > 1 ? "s" : ""} waiting for your approval`, () => go("team")),
-    ...trouble.map(o => A(`${label(o)}: ${o.problem === "delayed" ? "running late" : "could not be delivered"}`, () => openOrder(o.id), true)),
+    ...trouble.map(o => A(`${label(o)}: ${o.problem === "delayed" ? "running late" : "could not be delivered"}`, () => openOrder(o.id), true, [(o.problem === "delayed" ? "late:" : "failed:") + o.id])),
     ...home.orders.filter(o => o.wire && o.wire.unread > 0 && o.wire.last_in).map(o => A(`${label(o)}: the wire service answered: "${(o.wire.last_in.body || o.wire.last_in.title || "").slice(0, 90)}"`, () => openOrder(o.id), true)),
     ...home.orders.filter(o => o.chat && o.chat.drv > 0).map(o => A(`${(o.delivery && o.delivery.provider === "own" && o.delivery.driver || "The driver").split(" ")[0]} wrote about ${label(o)}: "${(o.chat.last || "").slice(0, 90)}"`, () => openOrder(o.id), true)),
-    ...live.filter(burqDead).map(o => A(`${label(o)}: Burq's courier ${o.delivery.status === "provider_canceled" ? "cancelled" : "fell through"}. Open it to book another courier or give it to your driver`, () => openOrder(o.id), true)),
-    ...home.orders.filter(lateFor).map(o => A(`${label(o)} will be late: promised by ${hourName(deadline(o))}, the driver should reach it about ${fmtTime(o.delivery.eta)}`, () => openOrder(o.id), true)),
+    ...live.filter(burqDead).map(o => A(`${label(o)}: Burq's courier ${o.delivery.status === "provider_canceled" ? "cancelled" : "fell through"}. Open it to book another courier or give it to your driver`, () => openOrder(o.id), true, ["courier:" + o.id])),
+    ...home.orders.filter(o => lateFor(o) && o.problem !== "delayed").map(o => A(`${label(o)} will be late: promised by ${hourName(deadline(o))}, the driver should reach it about ${fmtTime(o.delivery.eta)}`, () => openOrder(o.id), true, ["late:" + o.id],
+      canTell(o) && el("button", { type: "button", class: "an-x", title: "Marks it Running late: the buyer gets the running-late message a few minutes later", onclick: () => tellLate(o) }, "Tell the customer"))),
+    ...live.map(o => [o, leaveRisk(o)]).filter(x => x[1]).map(([o, r]) => A(`${label(o)} ${r.text}`, () => openOrder(o.id), r.bad, [r.key])),
+    ...live.filter(noTime).map(o => A(`${label(o)}: a sympathy delivery with no time set. Check when the service is`, () => openOrder(o.id), false, ["notime:" + o.id])),
     stuck.length > 0 && A(`It is past ${LATE_HOUR - 12}pm and ${stuck.length} of today's deliveries ${stuck.length === 1 ? "has" : "have"} not gone out: ` + stuck.slice(0, 5).map(o => who(o) || ordNo(o.order)).join(", ") + (stuck.length > 5 ? "…" : ""),
-      () => { T.day = "today"; T.ful = "delivery"; show(); }, true),
-    late.length > 0 && A(`${late.length} overdue: ` + late.slice(0, 4).map(label).join(", ") + (late.length > 4 ? "…" : ""), () => { T.day = "today"; show(); }),
-    ...quotes.map(o => A(`${label(o)}: Burq price ${money(o.burq.quote && o.burq.quote.fee)} waiting for your OK`, () => openOrder(o.id)))].filter(Boolean);
+      () => { T.day = "today"; T.ful = "delivery"; show(); }, true, stuck.map(o => "stuck:" + o.id)),
+    late.length > 0 && A(`${late.length} overdue: ` + late.slice(0, 4).map(label).join(", ") + (late.length > 4 ? "…" : ""), () => { T.day = "today"; show(); }, false, late.map(o => "overdue:" + o.id)),
+    ...quotes.map(o => A(`${label(o)}: Burq price ${money(o.burq.quote && o.burq.quote.fee)} ${o.burq.quote && o.burq.quote.hold ? "is in (nothing booked)" : "waiting for your OK"}`, () => openOrder(o.id), false, ["price:" + o.id]))].filter(Boolean);
   // Phones: the two most urgent notices, the rest behind one button, so the orders stay near the top of the screen.
-  notes.sort((a, b) => (b.className === "bad") - (a.className === "bad"));
+  const rank = n => n.classList.contains("seen") ? 0 : n.classList.contains("bad") ? 2 : 1;
+  notes.sort((a, b) => rank(b) - rank(a));
   const fold = PHONE.matches && notes.length > 3 && !T.allNotes;
   this.attn.replaceChildren(...(fold ? notes.slice(0, 2) : notes), notes.length > 3 && PHONE.matches && el("button", { type: "button", class: "moren", "aria-expanded": String(!fold), onclick: () => { T.allNotes = !T.allNotes; show(); } }, fold ? `+ ${notes.length - 2} more` : "Show fewer"));
   const cnt = id => live.filter(o => id === "today" ? due(o) : id === "tomorrow" ? o.due_date === addDays(t, 1) : o.due_date > addDays(t, 1)).length;
@@ -549,7 +558,7 @@ views.prep = { title: "Prep sheet", mount(box) {
 // ------------------------------------------------------------------------------------------ Texts (two-way, with pictures)
 // The shop PC carries texts between Twilio and the database (loop/chat.py); this screen only reads and queues them.
 let chats = null;
-const X = { phone: "", thread: null, files: [], busy: false, q: "" };
+const X = { phone: "", thread: null, files: [], busy: false, q: "", draft: "" };
 // Quick replies: ready-made lines that are PUT IN THE BOX, never sent by themselves. Kept on this device; "{name}" becomes
 // the person's first name when the shop knows it. Conversation only: never an offer, never a review ask.
 const QUICK_DEFAULT = ["Hi {name}, this is Blooming Treasure. How can we help?", "Could you send a photo of what you have in mind?", "Thank you! We have it and will take care of it.",
@@ -627,6 +636,7 @@ views.chat = { title: "Texts", mount(box) {
   X.busy = false; this.sendBtn.disabled = false; this.sendBtn.textContent = "Send"; this.update();
 }, update() {
   if (!this.list) return;
+  if (X.draft && X.phone) { if (!this.text.value.trim()) this.text.value = X.draft; X.draft = ""; }      // e.g. the tracking link from an order: put in the box, never sent by itself
   const full = !!X.phone && PHONE.matches;      // phones: the open conversation takes the whole screen
   this.box.classList.toggle("open", full); this.h1.hidden = this.note.hidden = full;
   this.text.placeholder = PHONE.matches ? "Type a text" : "Type a text. Enter sends, Shift+Enter makes a new line.";
@@ -1464,6 +1474,7 @@ function routePlanner(cand) {
     stops.some((o, i) => tooLate(i)) ? el("small", { class: "rt-late" }, "Leaving now, " + stops.filter((o, i) => tooLate(i)).map(o => who(o) || ordNo(o.order)).join(", ") + " would arrive after the promised time. Move it up the route or send it by Burq.") : null,
     leaveBy && leaveBy > Date.now() && !stops.some((o, i) => tooLate(i)) ? el("small", { class: "rt-leave" }, `Leave the shop by ${fmtTime(new Date(leaveBy).toISOString())} to reach every timed stop on time (${legs.src === "google" ? "Google road times" : "estimated drive times"}, ${DWELL} minutes at each door).`) : null,
     unmade.length ? el("small", { class: "sub" }, `${unmade.length} of ${stops.length} stop${stops.length === 1 ? " is" : "s are"} not made yet (${unmade.slice(0, 4).map(o => (who(o) || ordNo(o.order)).split(" ")[0]).join(", ")}${unmade.length > 4 ? "…" : ""}). The route can be planned and sent now; the driver app asks before starting a stop the shop has not marked ready.`) : null,
+    stops.length && !same && driverNow(drv.id).out ? el("small", { class: "rt-road" }, `${first} is on the road now. Stops added here are not in the car: ${first} has to come back to the shop for them, and the times below do not count that trip.`) : null,
     stops.length ? el("small", { class: "sub" }, same ? `${first} has exactly this route.` : `This is a draft: ${first} sees nothing new until you press the green button. Each customer is told "on its way" only when ${first} starts their stop.`) : null,
     rest.length ? [el("h3", { class: "rt-h" }, "Not on this route"), rest.map(o => line(o, null))] : null);
 }
@@ -1741,18 +1752,217 @@ function dlvState(o) {
   if (ownDriver(o)) return [(o.status === "out" ? "On route: " : "") + (d.driver || "Driver").split(" ")[0] + (d.stop ? ", stop " + d.stop : "") + (d.eta ? ", about " + fmtTime(d.eta) : ""), o.status === "out" ? "out" : "as"];
   return ["No driver yet", "no"];
 }
+// ---- Automation helpers (2026-12-04, the brief's last part). They only SUGGEST: nothing here assigns a driver, books
+// a courier, moves a stop on a route or messages anybody. Every such step stays a button a person presses.
+// "Seen" ticks on attention items, shared by every device (dash_seen). A seen item stays listed, quietly, until the
+// thing itself is fixed: seen is not the same as solved.
+const SEEN = { map: {}, at: 0, busy: false };
+async function loadSeen() {
+  if (SEEN.busy || Date.now() - SEEN.at < 60000) return;
+  SEEN.busy = true;
+  try { const before = JSON.stringify(SEEN.map); SEEN.map = await call("dash_seen", {}) || {}; SEEN.at = Date.now(); if (JSON.stringify(SEEN.map) !== before && !typing()) show(); }
+  catch (e) { SEEN.at = Date.now(); }
+  SEEN.busy = false;
+}
+const isSeen = keys => !!keys && keys.length > 0 && keys.every(k => SEEN.map[k]);
+async function markSeen(keys, on) {
+  try { SEEN.map = await call("dash_seen", on ? { p_add: keys } : { p_drop: keys }) || {}; SEEN.at = Date.now(); } catch (e) { toast(e.message, true); }
+  show();
+}
+// A timed delivery for today that is still in the shop: the last moment it can leave and still arrive on time, by the
+// app's own drive estimate from the shop straight to that door. It is never called late before its time has passed.
+function leaveRisk(o) {
+  if (o.fulfil !== "delivery" || o.due_date !== home.today || !["received", "preparing", "ready"].includes(o.status) || burqLive(o)) return null;
+  const by = deadline(o), at = stopAt(o); if (!by || !at) return null;
+  const mins = estLeg(SHOP_AT, at), leave = by - mins * 60000, now = Date.now(), unmade = o.status === "ready" ? "" : ", and it is not made yet";
+  if (now < leave - 30 * 60000 || now > by + 2 * 3600000) return null;
+  if (now > by) return { bad: true, key: "leave!:" + o.id, text: `was promised by ${hourName(by)} and is still in the shop${unmade}` };
+  if (now > leave) return { bad: true, key: "leave!:" + o.id, text: `can no longer arrive by ${hourName(by)} (about ${mins} min drive) and is still in the shop${unmade}` };
+  return { bad: !!unmade, key: "leave:" + o.id, text: `has to leave the shop by about ${fmtTime(new Date(leave).toISOString())} to arrive by ${hourName(by)}${unmade}` };
+}
+// A sympathy delivery for today or tomorrow with no time on it: the service has a time, so somebody should check.
+const noTime = o => o.fulfil === "delivery" && open_(o) && o.tone === "quiet" && !(o.due_window || "").trim() && !!o.due_date && o.due_date >= home.today && o.due_date <= addDays(home.today, 1);
+// "Tell the customer" on a will-be-late warning = the existing Running late step (its message waits a few minutes, Undo stops it).
+const canTell = o => o.status === "out" && !o.problem && ["web", "phone"].includes(o.channel);
+async function tellLate(o) {
+  if (await ask(`Tell the buyer that ${label(o)} is running late?\n\nThe order is marked "Running late" and the buyer gets the running-late message a few minutes later (Undo stops it).`, "Yes, tell them")) act(o, "delayed");
+}
+// The tracking link, put in the Texts box for the buyer's number. Nothing is sent until Send is pressed there.
+function textLink(o, phone) { X.draft = "Hi, this is Blooming Treasure. You can follow your order here: https://bloomingtreasure.com/t#" + o.token; openChat(phone); }
+
+// ---- Suggested routes for a day (drafts only). Timed stops are placed first. Every stop goes where it adds the least
+// driving; a driver who already has a long route is asked less (a quarter of his route's minutes is added to his
+// price for the stop). A stop is never put where it, or a stop already there, would arrive after its time.
+const byStop = (a, b) => ((a.delivery && a.delivery.stop) || 999) - ((b.delivery && b.delivery.stop) || 999);
+const BACK = { back: true };      // inside a route that is being priced: "drive back to the shop and load the new stops"
+function routeSum(xs, today, from, t0) {
+  let cur = from || SHOP_AT, t = t0 || Date.now(), m = 0, mi = 0, late = false;
+  for (const o of xs) { const a = o === BACK ? SHOP_AT : stopAt(o), leg = estLeg(cur, a); t += leg * 60000; m += leg + DWELL; if (a) mi += milesBetween(cur, a) * 1.35;
+    const by = o === BACK ? null : deadline(o); if (today && by && t > by) late = true; t += DWELL * 60000; cur = a || cur; }
+  return { m, mi, late, end: t };
+}
+// Where a driver's remaining route starts, and when: the shop, now. Or, when he is on the road, the door he is driving to,
+// once he has been there. New stops are not in his car, so for him they can only come after a trip back to the shop.
+function driverNow(id) {
+  const outs = home.orders.filter(x => x.status === "out" && x.problem !== "failed" && ownDriver(x) === id);
+  if (!outs.length) return { from: SHOP_AT, t0: Date.now(), out: null };
+  const when = x => x.delivery.eta ? new Date(x.delivery.eta).getTime() : 0, out = outs.reduce((x, y) => when(y) > when(x) ? y : x);
+  return { from: stopAt(out) || SHOP_AT, t0: Math.max(Date.now(), when(out)) + DWELL * 60000, out };
+}
+function suggestRoutes(cand, driverIds, cap, today) {
+  const R = driverIds.map(id => { const st = driverNow(id), own = cand.filter(o => ownDriver(o) === id).sort(byStop);
+    return { id, st, stops: st.out ? [...own, BACK] : own, lock: st.out ? own.length + 1 : 0, added: [] }; });
+  const real = r => r.stops.filter(o => o !== BACK), sum = (r, xs) => routeSum(xs, today, r.st.from, r.st.t0);
+  const far = o => stopAt(o) ? milesBetween(SHOP_AT, stopAt(o)) : 0, left = [];
+  const free = cand.filter(noDriver).sort((a, b) => windowRank(a) - windowRank(b) || (deadline(a) || Infinity) - (deadline(b) || Infinity) || far(b) - far(a));
+  for (const x of free) {
+    if (!stopAt(x)) { left.push([x, "its address is not on the map"]); continue; }
+    let best = null, room = 0;
+    for (const r of R) {
+      if (cap && real(r).length >= cap) continue;
+      room++;
+      const was = sum(r, r.added.length ? r.stops : real(r));
+      for (let i = r.lock; i <= r.stops.length; i++) {         // every place in his route as it stands (its order is kept)
+        const next = [...r.stops.slice(0, i), x, ...r.stops.slice(i)], now = sum(r, next);
+        if (now.late) continue;                                // never make a timed stop late
+        const cost = now.m - was.m + was.m * 0.25;
+        if (!best || cost < best.cost) best = { r, next, cost };
+      }
+    }
+    if (best) { best.r.stops = best.next; best.r.added.push(x.id); }
+    else left.push([x, !room ? "every ticked driver already has the most stops you set" : routeSum([x], today).late ? `leaving now it cannot arrive by ${hourName(deadline(x))}, even as the only stop`
+      : (room < R.length ? "the drivers with room cannot take it" : "it does not fit a route") + " without a timed stop arriving late"]);
+  }
+  return { routes: R.map(r => { const c = sum(r, r.added.length ? r.stops : real(r)); return { id: r.id, ids: real(r).map(o => o.id), added: r.added, m: c.m, miles: c.mi, road: !!r.st.out }; }), left };
+}
+// Open the route draft with exactly these stops in this order. Nothing is sent: the draft's green button does that.
+function dcDraftExact(driverId, ids) {
+  const p = D.plan; if (!home.drivers.some(d => d.id === driverId)) return;
+  p.driver = driverId; p.day = D.day; p.legs = null; p.ids = ids.slice(); p.opt = false;
+  D.pane = "draft"; D.tab = "queue"; D.sel.clear(); D.focus = driverId; D.fit++; show();
+}
+// Where a stop nobody has yet would fit best on a route that already exists: the fewest extra minutes, with no timed stop
+// made late. A driver at the shop: any place in his route. A driver on the road: only after he is back at the shop.
+function fitHint(o, cand) {
+  if (!noDriver(o) || !canPlan(o) || !stopAt(o)) return null;
+  const today = o.due_date === home.today || (!!o.due_date && o.due_date < home.today), at = stopAt(o); let best = null, any = false;
+  for (const d of home.drivers) {
+    const stops = cand.filter(x => ownDriver(x) === d.id && x.id !== o.id).sort(byStop), st = driverNow(d.id);
+    if (!stops.length && !st.out) continue;
+    any = true;
+    if (st.out) {
+      const c = routeSum([...stops, BACK, o], today, st.from, st.t0), leg = estLeg(SHOP_AT, at), add = 2 * leg + DWELL;
+      if (!c.late && (!best || add < best.add)) best = { d, add, miles: 2 * milesBetween(SHOP_AT, at) * 1.35, ids: [...stops, o].map(x => x.id), road: true, back: c.end - (2 * DWELL + leg) * 60000 };
+      continue;
+    }
+    const base = routeSum(stops, today);
+    for (let i = 0; i <= stops.length; i++) {
+      const xs = [...stops.slice(0, i), o, ...stops.slice(i)], c = routeSum(xs, today);
+      if (c.late) continue;
+      const add = Math.round(c.m - base.m);
+      if (!best || add < best.add) best = { d, add, miles: Math.max(0, c.mi - base.mi), ids: xs.map(x => x.id), after: i ? stops[i - 1] : null };
+    }
+  }
+  if (!any) return null;
+  if (!best) return { text: "Does not fit a driver's route without a timed stop arriving late." };
+  const first = best.d.name.split(" ")[0], ok = today ? ", every timed stop still on time" : "";
+  best.where = best.road ? "after he is back at the shop" : best.after ? "after " + (who(best.after) || ordNo(best.after.order)).split(" ")[0] : "as the first stop";
+  best.text = best.road
+    ? (best.add > 25 ? `${first} is on the road, and once he is back at the shop it is a trip of about ${best.add} min. A courier may be the better choice.`
+      : `${first} is on the road. Once he is back at the shop (about ${fmtTime(new Date(best.back).toISOString())}) it adds about ${best.add} min${ok} (estimated).`)
+    : (best.add > 25 ? `Far from every route: the nearest fit adds about ${best.add} min to ${first}'s. A courier may be the better choice.`
+      : `Fits ${first}'s route ${best.where}: about +${best.add} min${ok} (estimated).`);
+  return best;
+}
+function suggestBox(cand) {
+  let keep = {}; try { keep = JSON.parse(localStorage.getItem("loop_sug")) || {}; } catch (e) { /* first time */ }
+  const today = D.day === "today", free = cand.filter(noDriver), byId = new Map(cand.map(o => [o.id, o]));
+  const ticks = home.drivers.map(d => [d, el("input", { type: "checkbox", checked: !(keep.off || []).includes(d.id) })]);
+  const max = el("input", { class: "in", type: "number", min: 1, max: 40, inputmode: "numeric", placeholder: "No limit", value: keep.max || "", style: "width:120px", "aria-label": "Most stops per driver" });
+  const out = el("div", { class: "sugout", "aria-live": "polite" });
+  const when = o => deadline(o) ? "by " + hourName(deadline(o)) : (o.due_window || "").trim() || "no time set";
+  const run = () => {
+    const ids = ticks.filter(t => t[1].checked).map(t => t[0].id), cap = Math.max(0, Math.min(40, parseInt(max.value, 10) || 0));
+    if (!ids.length) return toast("Tick at least one driver", true);
+    try { localStorage.setItem("loop_sug", JSON.stringify({ off: ticks.filter(t => !t[1].checked).map(t => t[0].id), max: cap || "" })); } catch (e) { /* private window */ }
+    const r = suggestRoutes(cand, ids, cap, today); D.sug = { day: D.day, routes: r.routes, left: r.left.map(([o, why]) => [o.id, why]) };
+    const nm = id => home.drivers.find(d => d.id === id).name.split(" ")[0];
+    out.replaceChildren(...r.routes.map(x => el("div", { class: "sugr" },
+        el("div", { class: "row" }, el("i", { class: "sug-dot", style: "background:" + driverColor(x.id) }), el("b", { class: "grow" }, `${nm(x.id)}: ${x.ids.length} stop${x.ids.length === 1 ? "" : "s"}` + (x.added.length ? ` (${x.added.length} new)` : "")),
+          x.added.length ? B("Open as draft", () => { m.remove(); dcDraftExact(x.id, x.ids); }, "s p") : el("small", { class: "sub" }, "nothing new for him")),
+        x.ids.length ? el("small", { class: "sub" }, `about ${Math.round(x.m)} minutes and ${x.miles < 10 ? x.miles.toFixed(1) : Math.round(x.miles)} miles of driving (estimated; the draft checks the road times)`
+          + (x.road && x.added.length ? `. ${nm(x.id)} is on the road: the new stops are counted after a trip back to the shop` : "")) : null,
+        x.ids.length ? el("ol", {}, x.ids.map(id => { const o = byId.get(id); return el("li", {}, who(o) || ordNo(o.order), el("small", {}, " · " + [when(o), o.city, x.added.includes(id) ? "new" : "already his"].filter(Boolean).join(" · "))); })) : null)),
+      r.left.length ? el("div", { class: "sugr left" }, el("b", {}, `${r.left.length} left without a driver`), el("ul", {}, r.left.map(([o, why]) => el("li", {}, (who(o) || ordNo(o.order)) + ": " + why))),
+        el("small", { class: "sub" }, "For these, a courier or a later run may be the answer.")) : null,
+      el("small", { class: "sub" }, "These are drafts. Nothing is assigned until you open a draft and press its green Send button. Each driver is sent separately."));
+    if (route.view === "deliveries") views.deliveries.update();
+  };
+  const m = modal("Suggest routes", el("p", { class: "sub", style: "margin:0" }, `${free.length} deliver${free.length === 1 ? "y has" : "ies have"} no driver. Tick who is driving. Timed stops are placed first; every stop goes where it adds the least driving, and a driver who already has a long route is asked less.`
+      + (today ? "" : " For a day that is not today the times cannot be checked yet.")),
+    el("div", { class: "sugd" }, ticks.map(([d, c]) => el("label", { class: "check" }, c, el("span", {}, d.name)))),
+    el("label", { class: "f" }, "Most stops per driver (optional)", max),
+    el("div", { class: "acts" }, B("Suggest", run, "p"), B("Close", () => m.remove(), "q")), out);
+  m.classList.add("wide");
+}
+
+// ---- Own driver or courier (the order's Delivery box). The own-driver side is an ESTIMATE from straight-line distance;
+// dollars appear only once the owner has typed in his cost per mile and per hour (dash_cost, owner only), and Burq's
+// side is only ever a real price that Burq gave. "Burq price only" asks for prices and books nothing.
+const COST = { v: null, asked: false };
+function loadCost() {
+  if (!isOwner() || COST.asked) return;
+  COST.asked = true;
+  call("dash_cost", {}).then(v => { COST.v = v || {}; if (route.order) drawer(); }).catch(() => {});
+}
+function costBox() {
+  const c = COST.v || {}, num = (v, ph) => el("input", { class: "in", type: "number", inputmode: "decimal", min: 0, step: "0.01", placeholder: ph, value: v == null ? "" : v });
+  const mile = num(c.mile, "For example 0.70"), hour = num(c.hour, "For example 18");
+  const save = async set => { try { COST.v = await call("dash_cost", { p_set: set }) || {}; m.remove(); toast("Saved"); if (route.order) drawer(); } catch (e) { toast(e.message, true); } };
+  const m = modal("Your delivery cost", el("p", { class: "sub", style: "margin:0" }, "Used only to compare your own driver with a courier price. Only owners see these numbers. Leave one empty if you do not want it counted."),
+    el("label", { class: "f" }, "Cost per mile ($): gas and wear", mile), el("label", { class: "f" }, "Cost per hour ($): the driver's time", hour),
+    el("div", { class: "acts" }, B("Save", () => save({ mile: mile.value, hour: hour.value }), "p"), (c.mile != null || c.hour != null) && B("Remove the numbers", () => save({}), "q"), B("Cancel", () => m.remove(), "q")));
+}
+async function burqPrice(o) {
+  if (busy) return;
+  busy = true; show();
+  try { await call("dash_burq_price", { p_order: o.id }); toast("Asking Burq for prices. Nothing is booked."); await Promise.all([refresh(), route.order && loadDetail()]); }
+  catch (e) { toast(e.message, true); }
+  finally { busy = false; show(); }
+}
+function ownVsBurq(o) {
+  if (!canPlan(o) || !stopAt(o)) return null;
+  loadCost();
+  const at = stopAt(o), cand = home.orders.filter(x => canPlan(x) && (x.due_date || "") === (o.due_date || "")), fit = noDriver(o) ? fitHint(o, cand) : null, onRoute = fit && fit.ids;
+  const mins = onRoute ? fit.add : 2 * estLeg(SHOP_AT, at) + DWELL, miles = onRoute ? fit.miles : 2 * milesBetween(SHOP_AT, at) * 1.35, mi = miles < 10 ? miles.toFixed(1) : String(Math.round(miles));
+  const how = onRoute ? `On ${fit.d.name.split(" ")[0]}'s route (${fit.where}): about ${mins} more minutes and ${mi} more miles`
+    : ownDriver(o) ? `A trip just for this stop would be about ${Math.round(mins)} minutes and ${mi} miles there and back` : `A trip just for this stop: about ${Math.round(mins)} minutes and ${mi} miles there and back`;
+  const c = isOwner() ? COST.v : null, own = c && (c.mile != null || c.hour != null) ? miles * (Number(c.mile) || 0) + mins / 60 * (Number(c.hour) || 0) : null;
+  const b = o.burq, q = b && b.state === "quoted" && b.quote, top = q ? (q.options && q.options[0]) || q : null, fee = top && isFinite(Number(top.fee)) ? Number(top.fee) : null;
+  const waiting = b && ["quote_wanted", "quoted", "book_wanted"].includes(b.state);
+  return el("div", { class: "ovb" }, el("b", {}, "Own driver or courier?"),
+    el("small", {}, how + (own != null ? `: about ${money(own)} at your numbers` : "") + ". Estimated from straight-line distance."),
+    el("small", {}, fee != null ? `Burq: ${money(fee)}${top.provider ? " (" + top.provider + ")" : ""}${b.test ? ", a TEST price" : ""}.` : b && b.state === "quote_wanted" ? "Burq: asking for prices…" : "Burq: no price yet."),
+    own != null && fee != null && Math.abs(own - fee) >= 0.5 ? el("small", { class: "ovb-v" }, own > fee ? `By these numbers Burq costs about ${money(own - fee)} less.` : `By these numbers your own driver costs about ${money(fee - own)} less.`) : null,
+    mins > 25 ? el("small", { class: "sub" }, (onRoute ? "It is far from every route" : "It is a long trip for one stop") + ", so a courier may be the better choice. A timed or fragile delivery is still your call.") : null,
+    el("div", { class: "acts" }, !waiting && B("Burq price only", () => burqPrice(o), "s q", { title: "Asks Burq what it would cost. Nothing is booked, whatever the price." }),
+      isOwner() && B(own != null ? "Change your cost numbers" : "Add your cost per mile and hour", costBox, "s q", { title: "Two numbers, so the two ways can be compared in dollars. Only owners see them." })));
+}
+
 // What needs somebody's attention on this day, most serious first. [key, words, orders, serious]
 function dlvAttention(xs) {
   const t = home.today, live = xs.filter(open_);
   return [
     ["failed", "could not be delivered", live.filter(o => o.problem === "failed"), true],
     ["late", "running late", live.filter(o => o.problem === "delayed" || lateFor(o)), true],
+    ["leave", "must leave soon to be on time", live.filter(leaveRisk), live.some(o => (leaveRisk(o) || {}).bad)],
     ["courier", "courier cancelled", live.filter(burqDead), true],
     ["stuck", `not out yet, and it is past ${LATE_HOUR - 12}pm`, live.filter(notOut), true],
     ["overdue", "left over from an earlier day", live.filter(o => o.due_date && o.due_date < t), true],
     ["price", "Burq price waiting for your OK", live.filter(o => o.burq && o.burq.state === "quoted"), false],
     ["wrote", "driver wrote", xs.filter(o => o.chat && o.chat.drv > 0), false],
     ["waiting", "made and waiting for a driver", live.filter(o => o.status === "ready" && noDriver(o)), false],
+    ["notime", "sympathy with no time set", live.filter(noTime), false],
     ["nomap", "not on the map", live.filter(o => !stopAt(o)), false]].filter(a => a[2].length);
 }
 // Hand some deliveries to a driver as a draft: his route as it stands, with the new stops added behind it in a
@@ -1805,7 +2015,7 @@ pick(id) {      // a pin was clicked: first click finds its row, a second one op
   const row = this.list.querySelector(`[data-id="${id}"]`) || this.draft.querySelector(`[data-id="${id}"]`); if (row) row.scrollIntoView({ block: "nearest" });
 }, update() {
   const S = this, t = home.today, day = dlvDate(), wide = DC_WIDE.matches, top = document.querySelector(".top");
-  loadGeo();
+  loadGeo(); loadSeen();
   if (top) S.box.style.setProperty("--top-h", top.offsetHeight + "px");
   if (D.plan.day !== D.day) { D.plan.day = D.day; D.plan.ids = null; }      // another day = another route
   // ---- the day's deliveries
@@ -1825,16 +2035,21 @@ pick(id) {      // a pin was clicked: first click finds its row, a second one op
   S.sub.textContent = new Date(day + "T12:00:00").toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" }) + (loading ? " · loading…" : "");
   const FIL = { none: noDriver, ready: o => o.status === "ready", out: o => o.status === "out", done: o => o.status === "delivered" };
   const attn = dlvAttention(xs), attnOf = Object.fromEntries(attn.map(a => [a[0], a[2]]));
+  const attnKeys = (k, list) => k === "wrote" ? [] : list.map(o => k === "leave" ? leaveRisk(o).key : k + ":" + o.id);      // "driver wrote" clears itself when it is read
   if (D.f.startsWith("a:") && !attnOf[D.f.slice(2)]) D.f = "";
   const setF = v => { D.f = D.f === v ? "" : v; D.fit++; S.update(); };
   S.counts.replaceChildren(...[["", "Scheduled", xs.length], ["none", "Unassigned", xs.filter(FIL.none).length], ["ready", "Ready", xs.filter(FIL.ready).length], ["out", "On route", xs.filter(FIL.out).length], ["done", "Delivered", xs.filter(FIL.done).length]]
     .map(([v, text, n]) => el("button", { class: "dc-c" + (v === "none" && n ? " warn" : ""), type: "button", "aria-pressed": String(D.f === v), title: v ? `Show only: ${text.toLowerCase()}` : "Show every delivery of this day", onclick: () => { D.f = v; D.fit++; S.update(); } }, el("b", {}, n), el("span", {}, text))));
   const geoBad = isOwner() ? home.drivers.map(d => [d, geoSay(GEO.rows.find(g => g.id === d.id))]).filter(x => x[1] && x[1].bad) : [];
   const chips = [
-    ...attn.map(([k, words, list, bad]) => el("button", { class: "dc-a" + (bad ? " bad" : ""), type: "button", "aria-pressed": String(D.f === "a:" + k), title: list.slice(0, 8).map(label).join(", ") + (list.length > 8 ? "…" : ""),
-      onclick: () => list.length === 1 && D.f !== "a:" + k ? (D.hot = list[0].id, openOrder(list[0].id)) : setF("a:" + k) }, el("b", {}, list.length), " " + words + (list.length === 1 ? ": " + firstName(list[0]) : ""))),
+    ...attn.map(([k, words, list, bad]) => { const keys = attnKeys(k, list), seen = isSeen(keys);
+      const chip = el("button", { class: "dc-a" + (seen ? " seen" : bad ? " bad" : ""), type: "button", "aria-pressed": String(D.f === "a:" + k), title: list.slice(0, 8).map(label).join(", ") + (list.length > 8 ? "…" : ""),
+        onclick: () => list.length === 1 && D.f !== "a:" + k ? (D.hot = list[0].id, openOrder(list[0].id)) : setF("a:" + k) }, el("b", {}, list.length), " " + words + (list.length === 1 ? ": " + firstName(list[0]) : "") + (seen ? " · seen" : ""));
+      return keys.length ? el("span", { class: "dc-aw" + (seen ? " seen" : "") }, chip, el("button", { class: "dc-as", type: "button", "aria-label": (seen ? "Show as new again: " : "Mark as seen: ") + words,
+        title: seen ? "Show this as new again" : "I have seen this: keep it listed, quietly, until it is fixed", onclick: () => markSeen(keys, !seen) }, seen ? "↺" : "✓")) : chip; }),
     ...geoBad.map(([d]) => el("button", { class: "dc-a bad", type: "button", title: "Open Drivers and routes", onclick: () => { D.drv = true; D.tab = "drivers"; S.update(); S.drv.scrollIntoView({ block: "nearest" }); } }, `${d.name.split(" ")[0]}'s phone is not sharing its location`))];
-  const room = wide ? 4 : 0, cut = chips.length > room + (wide ? 1 : 0) && !D.allAttn, serious = attn.some(a => a[3]) || geoBad.length > 0;
+  chips.sort((a, b) => a.classList.contains("seen") - b.classList.contains("seen"));      // seen ones go to the back
+  const room = wide ? 4 : 0, cut = chips.length > room + (wide ? 1 : 0) && !D.allAttn, serious = attn.some(a => a[3] && !isSeen(attnKeys(a[0], a[2]))) || geoBad.length > 0;
   S.attn.replaceChildren(...(chips.length ? [wide && el("span", { class: "dc-al" }, "Needs attention"), ...(cut ? chips.slice(0, room) : chips),
     (cut || D.allAttn) && el("button", { class: "dc-a dc-amore" + (!wide && cut && serious ? " bad" : ""), type: "button", "aria-expanded": String(!cut), onclick: () => { D.allAttn = !D.allAttn; S.update(); } },
       cut ? (wide ? `+ ${chips.length - room} more` : `Needs attention (${chips.length})`) : "Show fewer")] : []));
@@ -1864,6 +2079,7 @@ pick(id) {      // a pin was clicked: first click finds its row, a second one op
       : el("span", { class: "dq-t none", title: "This order has no delivery time on it. It is not guessed." }, other + "No time set"); };
   const qcard = o => {
     const can = canPlan(o), on = D.sel.has(o.id), pr = prodState(o), ds = dlvState(o), tel = o.recipient && o.recipient.phone, stuck = notOut(o), late = lateFor(o);
+    const fit = can && D.pane !== "draft" ? fitHint(o, cand) : null;      // a stop nobody has yet, while a driver already has a route
     return el("div", { class: "tk dq" + (on ? " sel" : "") + (D.hot === o.id ? " hot" : "") + (trouble.has(o.id) ? " bad" : "") + (open_(o) ? "" : " done"), "data-id": o.id, role: "button", tabindex: 0, draggable: can && wide ? "true" : null,
       "aria-label": `${label(o)}. ${open_(o) ? pr[0] + ". " : ""}${ds[0]}. Open this order`,
       onclick: () => { D.hot = o.id; openOrder(o.id); }, onmouseenter: () => S.hover(o.id, true), onmouseleave: () => S.hover(o.id, false), onfocus: () => S.hover(o.id, true), onblur: () => S.hover(o.id, false),
@@ -1880,6 +2096,8 @@ pick(id) {      // a pin was clicked: first click finds its row, a second one op
           o.problem === "delayed" && el("span", { class: "tag b" }, "Running late"), late && el("span", { class: "tag b" }, late), stuck && el("span", { class: "tag b" }, "Not out yet"),
           open_(o) && !stopAt(o) && el("span", { class: "tag w", title: "This address has no point on the map yet, so it has no pin and counts as a guess in route distances." }, "Not on the map"),
           o.chat && o.chat.drv > 0 && el("span", { class: "tag b" }, "Driver wrote"), isOwner() && o.courier_cost != null && el("small", {}, "Burq charged " + money(o.courier_cost / 100))),
+        fit && el("div", { class: "dq-fit", onclick: e => e.stopPropagation() }, el("small", {}, fit.text),
+          fit.ids && B("Add to draft", () => dcDraftExact(fit.d.id, fit.ids), "s q", { title: "Opens the route draft with this stop in that place. Nothing is sent until you press the draft's green button." })),
         open_(o) && el("div", { class: "dq-5", onclick: e => e.stopPropagation() },
           can && driverPick(o), can && burqLine(o, true), o.status === "out" && shopHas(o) && givePick(o),
           shopHas(o) && B("Take it back", () => takeBack(o), "s q", { title: o.status === "out" ? "Undoes \"on its way\" and takes it off this driver's route. It waits for a driver again." : "Takes it off this driver's route. It waits for a driver again." }),
@@ -1892,7 +2110,15 @@ pick(id) {      // a pin was clicked: first click finds its row, a second one op
     nSel > 0 && el("select", { class: "in dc-give", "aria-label": `Put the ${nSel} selected on a route for a driver`, disabled: busy, onchange: e => e.target.value && dcDraft(e.target.value, [...D.sel]) },
       el("option", { value: "" }, `Route for… (${nSel})`), home.drivers.map(d => el("option", { value: d.id }, d.name))),
     nSel > 0 && B("Clear", () => { D.sel.clear(); S.update(); }, "s q"),
-    !nSel && el("small", { class: "sub dc-hint" }, wide ? "Tick stops, or drag one onto a driver, to draft a route." : "Tick stops to draft a route."));
+    !nSel && cand.some(noDriver) && home.drivers.length > 0 && B(`Suggest routes (${cand.filter(noDriver).length})`, () => suggestBox(cand), "s q", { title: "Splits the stops nobody has yet between the drivers you tick, as drafts. Nothing is assigned." }),
+    !nSel && el("small", { class: "sub dc-hint" }, wide ? "Tick stops, or drag one onto a driver, to draft a route." : "Tick stops to draft a route."),
+    ...(() => {      // routes that were suggested and not sent yet: one tap opens each as a draft
+      if (!D.sug || D.sug.day !== D.day) return [];
+      const ok = new Map(cand.map(o => [o.id, o])), todo = D.sug.routes.filter(r => r.added.some(id => ok.has(id) && noDriver(ok.get(id))));
+      if (!todo.length) { D.sug = null; return []; }
+      return [el("div", { class: "dc-sug" }, el("small", {}, "Suggested:"), todo.map(r => B(`${home.drivers.find(d => d.id === r.id).name.split(" ")[0]}: ${r.ids.filter(id => ok.has(id)).length} stops, open draft`, () => dcDraftExact(r.id, r.ids.filter(id => ok.has(id))), "s q")),
+        B("Clear", () => { D.sug = null; S.update(); }, "s q"))];
+    })());
   const head = (text, n) => el("h3", { class: "dq-h" }, text, el("span", {}, n));
   const out = [];
   if (D.sort === "driver") { let g = null; for (const o of rows) { const k = dlvGroup(o).replace(/^[ ~]/, ""); if (k !== g) { g = k; out.push(head(k, rows.filter(x => dlvGroup(x).replace(/^[ ~]/, "") === k).length)); } out.push(qcard(o)); } }
@@ -2040,7 +2266,7 @@ function burqLine(o, compact) {
     B("Cancel", () => act(o, "burq_cancel", {}, true), "q s"));
   const book = x => async () => await ask(`Book ${x.provider || "a Burq courier"} for ${label(o)} at ${money(x.fee)}?` + (b.test ? "\n\nTEST MODE: no courier is booked, nothing is charged." : "\n\nThis books a real courier and Burq will charge the shop."), "Book it")
     && act(o, "burq_book", { job: b.id, quote: x.quote_id }, true);
-  return el("div", { class: "burq3" }, el("div", { class: "acts" }, test, el("b", {}, q.over ? `Over $${q.over}: your OK is needed. Cheapest first` : "Burq prices, cheapest first"), B("Cancel", () => act(o, "burq_cancel", {}, true), "q s")),
+  return el("div", { class: "burq3" }, el("div", { class: "acts" }, test, el("b", {}, q.over ? `Over $${q.over}: your OK is needed. Cheapest first` : q.hold ? "Burq prices, nothing booked. Cheapest first" : "Burq prices, cheapest first"), B("Cancel", () => act(o, "burq_cancel", {}, true), "q s")),
     opts.map((x, i) => el("div", { class: "row" }, el("b", {}, money(x.fee)), el("span", { class: "grow" }, [x.provider, x.dropoff_eta && "there by about " + fmtTime(x.dropoff_eta)].filter(Boolean).join(" · ")),
       B("Book this one", book(x), i ? "s" : "p s"))));
 }
@@ -2318,7 +2544,7 @@ function drawDrawer() {
         canPlan(o) && el("div", { class: "acts" }, d && d.provider === "own" && el("small", { class: "sub" }, "Give it to someone else:"), driverPick(o)),
         d && d.provider === "own" && d.driver_id && ["received", "preparing", "ready", "out"].includes(o.status) && el("div", { class: "acts" },
           B("Take it back from " + (d.driver || "the driver").split(" ")[0], () => takeBack(o), "s q", { title: "Removes the driver. If it is marked on its way, that step is undone first." })),
-        canPlan(o) && burqLine(o), !mapNode && routeNote,
+        canPlan(o) && burqLine(o), ownVsBurq(o), !mapNode && routeNote,
         o.deliveries.filter(y => safeUrl(y.proof_url)).map(y => el("a", { class: "btn s q", href: y.proof_url, target: "_blank", rel: "noopener noreferrer" }, "Burq's delivery photo"))) : null;
   // The map has its own box (owner 2026-12-01: on a PC it sits in the left column under Photos and videos; in one
   // column it follows the Delivery box). "Live map" while a driver or courier is on the way with a position.
@@ -2332,6 +2558,7 @@ function drawDrawer() {
       el("a", { class: "tlink", href: TRACK + o.token, target: "_blank", rel: "noopener noreferrer", title: "The link the customer gets" }, (TRACK + o.token).replace("https://", "")),
       el("div", { class: "acts" }, B("Copy link", () => copyText(TRACK + o.token, "Tracking link"), "s q"),
         el("a", { class: "btn s q", href: TRACK + o.token, target: "_blank", rel: "noopener noreferrer" }, "Open"),
+        c && c.phones && c.phones.length ? B("Text the link", () => textLink(o, c.phones[0]), "s q", { title: "Puts the link in the Texts box for the buyer's number. Nothing is sent until you press Send there." }) : null,
         o.source === "shopify" && /^\d+$/.test(o.ref || "") && el("a", { class: "btn s q", href: "https://admin.shopify.com/store/bloomingtreasure/orders/" + o.ref, target: "_blank", rel: "noopener noreferrer" }, "Open in Shopify")),
         o.messages.length ? el("ul", { class: "tl" }, o.messages.map(g => el("li", {}, el("time", {}, fmtStamp(g.sent_at || g.send_after)), el("span", {}, MSG[g.template] || g.template, " · ", MSG_STATE[g.state] || g.state, g.channel ? " by " + g.channel : "")))) : null) : null;
   // "How did they find us?": the automatic answer with its reason, and a menu to correct it (a person's pick always wins).
@@ -2858,7 +3085,8 @@ views.team = { title: "Team", owner: true, mount(box) {
   const a = this.alerts;
   if (!a) return null;
   const kinds = [["wire_answer", "The wire service writes about an order"], ["new_wire", "A new wire order comes in"], ["new_web", "A new website order comes in"],
-    ["failed", "A delivery could not be made"], ["burq_cancel", "Burq's courier cancels"], ["driver_msg", "A driver writes to the shop about an order"]];
+    ["failed", "A delivery could not be made"], ["burq_cancel", "Burq's courier cancels"], ["driver_msg", "A driver writes to the shop about an order"],
+    ["risk", "A timed delivery is still in the shop 15 minutes before it must leave"]];
   const set = async (k, on) => { try { this.alerts = await call("dash_alerts", { p_set: { ...a.alerts, [k]: on } }); toast(on ? "Alert on" : "Alert off"); } catch (e) { toast(e.message, true); } this.update(); };
   return el("div", { class: "card" }, el("b", { style: "font-size:1.05rem" }, "Text alerts to my phone"),
     el("small", { class: "sub" }, a.phone ? `Sent to your mobile ending ${a.ends}, from the shop's text number, 7am to 9pm. About a cent each.` : "There is no mobile number on file for you, so alerts cannot be sent. Ask Claude to add it."),

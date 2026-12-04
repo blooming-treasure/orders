@@ -967,3 +967,32 @@ body.prodfull .pit{font-size:1.4rem}body.prodfull .ppic{width:200px;height:200px
 @media (max-width:560px){.sros{max-height:none;overflow:visible}}
 .tkhead{display:flex;gap:8px;align-items:flex-start}.tkhead>div{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
 .tkpic{flex:none;width:46px;height:46px;border-radius:8px;object-fit:cover;background:#EEF2EF;pointer-events:none}
+/* 2026-12-04 automation: Seen ticks on notices, suggested routes, where a stop fits, own driver or courier */
+.attn .an{display:inline-flex;align-items:stretch;border-radius:10px;overflow:hidden;background:var(--warn-bg);color:var(--warn);max-width:100%}
+.attn .an.bad{background:var(--bad-bg);color:var(--bad)}
+.attn .an.seen{background:#EEF1EF;color:#4F5E57}
+.attn .an button{background:none;color:inherit;border-radius:0}
+.attn .an .an-t small{font-size:.78rem;opacity:.9}
+.attn .an .an-s,.attn .an .an-x{border-left:1px solid rgba(13,27,20,.14);font-weight:700;font-size:.8rem;padding:7px 11px;white-space:nowrap;text-align:center}
+.attn .an .an-s:hover,.attn .an .an-x:hover{background:rgba(13,27,20,.07)}
+.dc-aw{display:inline-flex;align-items:stretch}
+.dc-aw .dc-a{border-top-right-radius:0;border-bottom-right-radius:0;border-right:0}
+.dc-as{border:1px solid var(--line);border-radius:0 999px 999px 0;background:var(--white);color:var(--ink);font:inherit;font-size:.8rem;font-weight:700;padding:0 9px 0 7px;cursor:pointer;min-width:28px}
+.dc-as:hover{background:var(--ivory)}
+.dc-a.seen{background:#EEF1EF;color:#4F5E57;border-color:var(--line)}
+.dc-aw:has(.dc-a.bad) .dc-as{border-color:#F5B5AD}
+.dq-fit{display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:#EEF6FF;border-radius:8px;padding:5px 8px;margin-top:2px}
+.tk .dq-fit small{color:#1F4F8F;font-size:.8rem;flex:1;min-width:150px}
+.dc-sug{display:flex;gap:6px;align-items:center;flex-wrap:wrap;width:100%;background:#EEF6FF;border-radius:8px;padding:5px 8px}
+.dc-sug small{color:#1F4F8F;font-weight:700}
+.sugd{display:flex;gap:6px 16px;flex-wrap:wrap}
+.sugout{display:flex;flex-direction:column;gap:10px}.sugout:empty{display:none}
+.sugr{border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:5px;background:var(--ivory)}
+.sugr.left{background:var(--warn-bg);border-color:transparent}
+.sugr ol,.sugr ul{margin:2px 0 0;padding-left:22px;display:flex;flex-direction:column;gap:2px;font-size:.9rem}
+.sugr li small{color:var(--mute)}
+.sug-dot{width:12px;height:12px;border-radius:50%;flex:none;align-self:center}
+.ovb{display:flex;flex-direction:column;gap:4px;border:1px dashed var(--line);border-radius:10px;padding:9px 11px;margin-top:4px}
+.ovb small{font-size:.86rem;color:var(--ink)}.ovb small.sub{color:var(--mute)}.ovb .ovb-v{font-weight:700}
+@media (max-width:860px),(pointer:coarse){.dc-as{min-height:38px;min-width:38px}.attn .an .an-s,.attn .an .an-x{min-height:38px}}
+.rt-road{color:#8A4B00;background:var(--warn-bg);border-radius:8px;padding:6px 9px;font-size:.84rem}
