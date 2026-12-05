@@ -198,7 +198,7 @@ function shell() {
     el("main", {}, el("div", { class: "top" }, el("div", { class: "find" }, icon("search", 16), find), el("div", { class: "grow" }), el("span", { id: "mode" }),
       el("button", { class: "btn s p", id: "newbtn", type: "button", title: "Type in a pickup or carry-out order", "aria-label": "New order", onclick: () => go("neworder") }, "+", el("span", { class: "hide-m" }, " New order")),
       el("button", { class: "rbtn", id: "refresh", type: "button", title: "Get the newest version of this app", "aria-label": "Refresh the app", onclick: refreshApp }, icon("refresh", 17)),
-      el("button", { class: "pill", id: "health", type: "button", onclick: systemBox })), viewBox),
+      el("button", { class: "pill", id: "health", type: "button", onclick: () => health().wireOut ? hanaSignBox() : systemBox() })), viewBox),
     drawerBox);
   appWatch();
 }
@@ -2465,7 +2465,7 @@ function wireBox(o) {
     el("textarea", { class: "in", id: "wire-text", rows: 4, maxlength: 600, "aria-label": "Message to the wire service", oninput: e => { wire.text = e.target.value; } }, wire.text),
     el("div", { class: "acts" }, B2(d.mode === "live" ? "Send to the wire service" : "Try it (test mode)", () => wireSend(o), "p"), B2("Cancel", () => { wire.kind = null; drawer(); }))];
   const hm = d.hana_mark, gotIn = d.msgs.some(m => m.dir === "in");
-  return sec("Wire service", state && el("small", { class: "rt-late" }, state), isOwner() && !wire.kind && wireCheck(o, d, wirePrice(o)),
+  return sec("Wire service", state && el("small", { class: "rt-late" }, state), down === "signin" && ON_SHOP_PC && el("div", { class: "acts" }, B("Sign in to Hana now", hanaSignIn, "s p")), isOwner() && !wire.kind && wireCheck(o, d, wirePrice(o)),
     hm && el("small", { class: hm.state === "failed" || hm.state === "missing" ? "rt-late" : "sub" }, (hm.state === "done" ? "Marked delivered in Hana ✓ " : hm.state === "already" ? "Hana already had it as delivered. " : "Not marked delivered in Hana yet: ") + (hm.note || "") + " · " + fmtStamp(hm.at)),
     msgs.length ? el("div", { class: "wms" }, msgs) : el("small", { class: "sub" }, "No messages with the wire service on this order yet."), jobs,
     compose || !down && el("div", { class: "acts" }, open_(o) && gotIn && B2("Accept", () => wirePick("ans", o, 0, "Thank You. We Accept This Order At The New Price And Will Fill It."), "p"),
@@ -3242,15 +3242,26 @@ function appWatch() {
   setTimeout(appCheck, 4000);
 }
 
-const WIRE_HOW = "On the shop PC, double-click \u201cHana sign-in\u201d on the desktop and type the Hana user name and password.";
+const WIRE_HOW = "On the shop PC, press \u201cSigned out of Hana\u201d at the top of Bloom Desk, then \u201cSign in to Hana now\u201d, and type the Hana user name and password in the window that opens.";
+// Shop PC only: the local server opens the sign-in window (loop/hana_wire.py --signin) and brings it to the front. The
+// user name and password are typed in THAT window: they never pass through this page.
+async function hanaSignIn(e) {
+  try {
+    const j = await (await fetch("/api/hana-signin", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json();
+    if (!j.ok) throw new Error(j.why || "the sign-in window could not be opened");
+    const m = e && e.target.closest(".modal"); if (m) m.remove();
+    toast(j.already ? "The Hana sign-in window is already open on this PC: it is in front now." : "A Hana sign-in window opened on this PC. Type your user name and password there, then answer Y to let this PC sign in by itself from now on.");
+  } catch (err) { toast("Could not open the sign-in window: " + err.message + ". Double-click \u201cHana sign-in\u201d on this PC\u2019s desktop instead.", true); }
+}
 function hanaSignBox() {
   modal("Signed out of Hana", el("p", {}, "The shop PC keeps its own sign-in to Hana for wire orders. Hana has ended it, so until someone signs in again:"),
     el("p", { class: "sub" }, "\u2022 messages from the wire services (answers, price changes, cancellations) do not show in Bloom Desk"),
     el("p", { class: "sub" }, "\u2022 Request $$$, Answer, Ask and Reject cannot be sent from Bloom Desk: send them in Hana itself"),
     el("p", { class: "sub" }, "\u2022 finished deliveries are not marked Delivered in Hana, so the wire service gets no delivery confirmation from here"),
-    el("p", {}, el("b", {}, "To fix it: "), WIRE_HOW + " This line goes away within a minute or two once it worked."),
+    ON_SHOP_PC ? el("p", {}, el("b", {}, "To fix it: "), "press the button below. A small window opens on this PC: type your Hana user name and password there. Answer Y when it asks to keep them, and this PC signs in by itself from then on. The red line goes away within a minute or two.")
+      : el("p", {}, el("b", {}, "To fix it: "), "this has to be done at the shop PC. Open Bloom Desk there, press \u201cSigned out of Hana\u201d at the top, then \u201cSign in to Hana now\u201d."),
     el("p", { class: "sub" }, "New orders, cancellations and everything else still arrive as usual: that feed does not need the sign-in."),
-    el("div", { class: "acts" }, B("Close", e => e.target.closest(".modal").remove(), "p")));
+    el("div", { class: "acts" }, ON_SHOP_PC && B("Sign in to Hana now", hanaSignIn, "p"), B("Close", e => e.target.closest(".modal").remove(), ON_SHOP_PC ? "q" : "p")));
 }
 function systemBox() {
   const h = health(), b = home.beats, line = (name, k, extra) => el("div", { class: "row" }, el("span", { class: "grow" }, name), el("span", { class: "sub" }, b[k] ? ago(b[k].at) + (extra || "") : "never"));
