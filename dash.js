@@ -2219,10 +2219,73 @@ addEventListener("keydown", e => { if (e.key === "Escape" && D.full && route.vie
 // "Burq it": ask the shop PC for Burq's price, show it, book on one confirm. Nothing is booked without that confirm.
 // One question before anything is asked of Burq (owner, 2026-12-01): since the cheapest courier up to $18 is booked
 // by itself, a slip of the finger on "Burq it" would otherwise book a real courier. Says who and where it goes.
+// ---- The note the courier gets (owner 2026-12-05: "show me exactly what you will put in the dropoff notes ... allow me
+// to make edits to both fields right here as I hit confirm"). The suggestion follows the owner's rules of 2026-11-29,
+// the same ones as dropoff_note() in loop/burq.py (which stays as the fallback for a request that carries no note):
+// short; never a "deliver by" time; a home = ring or knock, a hospital / funeral home / business = the front desk;
+// up to two of the customer's own remarks; "keep upright". What is confirmed here is what Burq gets, word for word.
+const BQ_HOSPITAL = /hospital|medical cent|med\.? ?ctr|medstar|sinai|hopkins|st\.? agnes|st\.? joseph|gbmc|\bicu\b|nurs(?:ing|es)|rehab|hospice|assisted living|senior living|care cent|health cent|clinic|patient/i;
+const BQ_FUNERAL = /funeral|mortuary|memorial home|cremation|cemetery|chapel|viewing|wake\b/i;
+const BQ_BUSINESS = /\b(llc|inc|corp|office|suite|ste|school|academy|university|college|salon|spa|restaurant|bank|hotel|church|temple|dept|department|company|studio|store|shop|daycare|law|dental|realty|agency)\b/i;
+const BQ_UNIT = /\b(?:apt|apartment|unit|ste|suite)\b\.?\s*#?\s*([A-Za-z0-9-]{1,6})\b|#\s*([A-Za-z0-9-]{1,6})\b/i;
+const BQ_ROOM = /\b(?:room|rm|bed|floor|fl|ward)\b\.?\s*#?\s*([A-Za-z0-9-]{1,6})\b/i;
+const BQ_TIMEY = /\b(by|before|after|until|no later|between|at|around)\s+\d|\d\s?(am|pm)\b|asap|deliver(?:ed|y)? (?:by|before|time)|same day|funeral (?:is|starts)|service (?:is|starts)|viewing (?:is|starts)/i;
+const BQ_NOISE = /text ok|txt ok|no text|banner|card (?:message|says)|please call (?:the )?(?:shop|store|us)|fill to value|our order|order ?#|http|www\.|reject|proof of delivery|substitut|price includes|design notes|similar|message on (?:the )?tail/i;
+const BQ_MAX = 270, BQ_UNIT_MAX = 12;
+function burqSaid(o) { const ex = (o.detail && o.detail.extras) || {}; return [o.instructions, ex.Notes, ex["Delivery instructions"]].filter(Boolean).join(" "); }
+function burqName(o) { return String((o.recipient && o.recipient.name) || "").split(/\s+/).filter(Boolean).join(" "); }
+function burqKind(o) { const w = `${burqName(o)} ${(o.recipient && o.recipient.address) || ""} ${burqSaid(o)}`; return BQ_HOSPITAL.test(w) ? "hospital" : BQ_FUNERAL.test(w) ? "funeral" : BQ_BUSINESS.test(w) ? "business" : "home"; }
+// the room (a hospital) or the apartment / suite number found on the order: "" when there is none
+function burqUnit(o) {
+  const said = burqSaid(o), m = burqKind(o) === "hospital" ? BQ_ROOM.exec(said) : BQ_UNIT.exec(`${(o.recipient && o.recipient.address) || ""} ${said}`);
+  return m ? (m[1] || m[2] || "") : "";
+}
+function burqNote(o, unit) {
+  const name = burqName(o), first = name ? name.split(" ")[0] : "the recipient", kind = burqKind(o), said = burqSaid(o);
+  let note = kind === "hospital" ? `Hospital: leave at the front desk for ${name || "the patient"}` + (unit ? `, room ${unit}` : "") + ". Take a picture."
+    : kind === "funeral" ? `Funeral home: hand to staff or leave at the front office, for ${name || "the family"}. Take a picture.`
+    : kind === "business" ? `Business: leave with the front desk for ${name || "the recipient"}` + (unit ? `, suite ${unit}` : "") + ". Take a picture."
+    : (unit ? `Apt ${unit}. ` : "") + `Ring or knock for ${first}. If no answer, leave at the front door and take a picture.`;
+  const keep = [];      // what the customer asked for, minus deadlines and shop-only remarks
+  for (let part of said.replace(/(\w\w[.!?;])\s+/g, "$1\n").split(/[\n\r]+/)) {
+    part = part.split(/\s+/).filter(Boolean).join(" ").replace(/^[ \-.;]+|[ \-.;]+$/g, "");
+    const told = kind === "hospital" && unit && BQ_ROOM.test(part) && BQ_HOSPITAL.test(part);      // "Sinai Hospital room 412": already in the first line
+    if (part.length >= 6 && part.length <= 110 && !told && !BQ_TIMEY.test(part) && !BQ_NOISE.test(part) && !note.toLowerCase().includes(part.toLowerCase())) keep.push(part);
+  }
+  if (keep.length) note += " Note: " + keep.slice(0, 2).join(". ") + ".";
+  return (note + " Fresh flowers: keep upright.").slice(0, BQ_MAX);
+}
 async function burqAsk(o) {
-  const r = o.recipient, to = [r && r.name || o.for, r && [r.address, r.city, r.zip].filter(Boolean).join(", ")].filter(Boolean).join("\n");
-  if (await ask(`Send this order to Burq?\n\n${label(o)}` + (to ? `\n${to}` : "") + "\n\nThe cheapest courier is booked by itself if it costs $18 or less, and Burq charges the shop. Over $18 you see the prices first and choose.", "Yes, Burq it"))
-    act(o, "burq_quote", {}, true);
+  let full = detail && detail.id === o.id ? detail : o.detail && o.recipient ? o : null;
+  if (!full) { try { full = await call("dash_order", { p_order: o.id }); } catch (e) { return toast(e.message, true); } }      // a card on the board carries no address: read the order
+  const r = full.recipient || {}, kind = burqKind(full), st = { unit: burqUnit(full), own: false, yes: false };
+  st.note = burqNote(full, st.unit);
+  const what = kind === "hospital" ? "Room number" : "Apt, unit or suite number";
+  const ta = el("textarea", { class: "in", id: "bq-note", rows: 5, maxlength: BQ_MAX, "aria-label": "Note for the courier", oninput: e => { st.note = e.target.value; st.own = true; paint(); } }, st.note);
+  const un = el("input", { class: "in", id: "bq-unit", type: "text", maxlength: BQ_UNIT_MAX, autocomplete: "off", value: st.unit, placeholder: "none", style: "max-width:170px", "aria-label": what,
+    oninput: e => { st.unit = e.target.value.replace(/[|\[\]]/g, "").trim(); if (!st.own) { st.note = burqNote(full, st.unit); ta.value = st.note; } paint(); } });
+  const count = el("small", { class: "sub" }), hint = el("small", { class: "sub" }), warn = el("small", { class: "rt-late" });
+  const again = el("button", { class: "lnk", type: "button", onclick: () => { st.own = false; st.note = burqNote(full, st.unit); ta.value = st.note; paint(); } }, "Use the suggested note again");
+  const yes = B("Yes, Burq it", () => { st.yes = true; m.remove(); }, "p");
+  function paint() {
+    count.textContent = `${st.note.length} of ${BQ_MAX} letters`; again.hidden = !st.own; yes.disabled = !st.note.trim();
+    hint.textContent = st.unit ? `Goes into Burq's own apt / unit box as "${st.unit}".` : kind === "hospital" ? "No room number was found on this order. Add it if you know it." : "None found on this order. Leave it empty for a house.";
+    hint.className = !st.unit && kind === "hospital" ? "rt-late" : "sub";
+    warn.textContent = st.own && st.unit && !st.note.toLowerCase().includes(st.unit.toLowerCase()) ? `Your note does not mention "${st.unit}". The courier still sees it in Burq's apt / unit box.` : "";
+  }
+  let m;
+  const ok = await new Promise(done => {
+    m = modal("Send to Burq",
+      el("p", { style: "margin:0 0 10px" }, el("b", {}, label(o)), el("br"), [r.address, r.city, r.state, r.zip].filter(Boolean).join(", ") || "No address on this order"),
+      el("div", { class: "bqbox" },
+        el("label", { for: "bq-unit" }, what), un, hint,
+        el("label", { for: "bq-note" }, "Note for the courier: exactly what Burq gets"), ta, el("div", { class: "acts" }, count, again), warn),
+      el("p", { class: "sub", style: "margin:12px 0 0" }, "The cheapest courier is booked by itself if it costs $18 or less, and Burq charges the shop. Over $18 you see the prices first and choose."),
+      el("div", { class: "acts", style: "margin-top:14px" }, yes, B("No, go back", () => m.remove(), "q")));
+    m.onclose = () => done(st.yes);      // closed with Escape or a tap outside = no
+    paint();
+  });
+  if (ok) act(o, "burq_quote", { note: `[[unit=${st.unit.slice(0, BQ_UNIT_MAX)}]]` + st.note.trim().slice(0, BQ_MAX) }, true);      // the shop PC (loop/burq.py confirmed()) sends exactly this
 }
 // Owner / staff take a delivery back from a shop driver (2026-12-01: the owner tapped "Take this delivery" and then
 // "Start delivery" in the driver app as a test and could not put it back from here). Not on its way yet: the driver
@@ -2267,7 +2330,8 @@ function burqLine(o, compact) {
   const q = b.quote || {}, opts = q.options && q.options.length ? q.options : [q];      // up to three couriers, cheapest first
   if (compact) return el("span", { class: "acts" }, test, el("b", {}, (opts.length > 1 ? "Burq from " : "Burq: ") + money(opts[0].fee)), B(opts.length > 1 ? `Choose (${opts.length} prices)` : "See price", () => openOrder(o.id), "p s"),
     B("Cancel", () => act(o, "burq_cancel", {}, true), "q s"));
-  const book = x => async () => await ask(`Book ${x.provider || "a Burq courier"} for ${label(o)} at ${money(x.fee)}?` + (b.test ? "\n\nTEST MODE: no courier is booked, nothing is charged." : "\n\nThis books a real courier and Burq will charge the shop."), "Book it")
+  const book = x => async () => await ask(`Book ${x.provider || "a Burq courier"} for ${label(o)} at ${money(x.fee)}?`
+      + (q.note ? `\n\nNote for the courier: "${q.note}"` + (q.unit ? `\nApt / room: ${q.unit}` : "") + (q.hold ? "\n(To change the note, cancel these prices and press Burq it.)" : "") : "") + (b.test ? "\n\nTEST MODE: no courier is booked, nothing is charged." : "\n\nThis books a real courier and Burq will charge the shop."), "Book it")
     && act(o, "burq_book", { job: b.id, quote: x.quote_id }, true);
   return el("div", { class: "burq3" }, el("div", { class: "acts" }, test, el("b", {}, q.over ? `Over $${q.over}: your OK is needed. Cheapest first` : q.hold ? "Burq prices, nothing booked. Cheapest first" : "Burq prices, cheapest first"), B("Cancel", () => act(o, "burq_cancel", {}, true), "q s")),
     opts.map((x, i) => el("div", { class: "row" }, el("b", {}, money(x.fee)), el("span", { class: "grow" }, [x.provider, x.dropoff_eta && "there by about " + fmtTime(x.dropoff_eta)].filter(Boolean).join(" · ")),

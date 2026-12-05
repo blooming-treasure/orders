@@ -996,3 +996,5 @@ body.prodfull .pit{font-size:1.4rem}body.prodfull .ppic{width:200px;height:200px
 .ovb small{font-size:.86rem;color:var(--ink)}.ovb small.sub{color:var(--mute)}.ovb .ovb-v{font-weight:700}
 @media (max-width:860px),(pointer:coarse){.dc-as{min-height:38px;min-width:38px}.attn .an .an-s,.attn .an .an-x{min-height:38px}}
 .rt-road{color:#8A4B00;background:var(--warn-bg);border-radius:8px;padding:6px 9px;font-size:.84rem}
+/* 2026-12-05: the Send to Burq box (courier note + apt / room number, both editable) */
+.bqbox{display:grid;gap:6px}.bqbox label{font-weight:600;font-size:.86rem;margin-top:8px}.bqbox textarea{width:100%;resize:vertical;min-height:112px;line-height:1.4}.bqbox .acts{justify-content:space-between;align-items:center}
