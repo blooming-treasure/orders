@@ -205,7 +205,9 @@ function shell() {
 function health() {
   const age = k => home.beats[k] ? (new Date(home.now) - new Date(home.beats[k].at)) / 60000 : 1e9, hour = shopHour();
   const late = age("orders") > 6, hana = hour >= 7 && hour < 21 && (age("hana") > 12 || (home.beats.hana && home.beats.hana.info.ok === false));
-  return { late, hana, age, cls: late ? "bad" : hana ? "warn" : "", text: late ? "Shop PC is not sending orders" : hana ? "Hana feed is behind" : "Up to date" };
+  // the shop PC's own Hana sign-in (wire messages + delivered marks): lost when Hana ends the session (2026-12-03: nobody noticed for two days)
+  const wireOut = !late && !!home.beats.wire && home.beats.wire.ok === false && age("wire") < 30;
+  return { late, hana, wireOut, age, cls: late ? "bad" : hana || wireOut ? "warn" : "", text: late ? "Shop PC is not sending orders" : hana ? "Hana feed is behind" : wireOut ? "Signed out of Hana" : "Up to date" };
 }
 function paintHealth() { const h = health(), hp = document.getElementById("health"); if (hp) { hp.className = "pill " + h.cls; hp.textContent = h.text; } }
 function show() {
@@ -417,6 +419,7 @@ views.today = { title: "Today", mount(box) {
   const notes = [
     h.late && A(`The shop PC has not sent orders for ${Math.round(Math.min(h.age("orders"), 999))} min. Is it on?`, systemBox, true),
     !h.late && h.hana && A("The Hana feed is behind: phone and walk-in orders may be missing.", systemBox),
+    h.wireOut && A("The shop PC is signed out of Hana: wire messages are not read or sent from here, and finished deliveries are not marked in Hana. Tap for how to sign in again.", hanaSignBox, true),
     home.pending_devices > 0 && A(`${home.pending_devices} device${home.pending_devices > 1 ? "s" : ""} waiting for your approval`, () => go("team")),
     ...trouble.map(o => A(`${label(o)}: ${o.problem === "delayed" ? "running late" : "could not be delivered"}`, () => openOrder(o.id), true, [(o.problem === "delayed" ? "late:" : "failed:") + o.id])),
     ...home.orders.filter(o => o.wire && o.wire.unread > 0 && o.wire.last_in).map(o => A(`${label(o)}: the wire service answered: "${(o.wire.last_in.body || o.wire.last_in.title || "").slice(0, 90)}"`, () => openOrder(o.id), true)),
@@ -2331,14 +2334,17 @@ function wireCheck(o, d, np) {
     miles == null ? el("span", {}, "No map point for this address yet, so the distance cannot be checked.")
       : el("span", {}, `${miles.toFixed(1)} miles from the shop. ` + (fee == null ? "That is past your delivery price list." : `Your own delivery price for that is ${money(fee)}; this order came with ${money(dlv)} for delivery` + (raise > 0 ? `, and the wire service has added ${money(raise)} since.` : "."))
           + (more > 0 ? ` That is ${money(more)} short.` : fee != null ? " The delivery money covers it." : "")),
-    more > 0 && open_(o) && el("div", { class: "acts" }, el("button", { class: "btn s p", type: "button", disabled: wire.busy, onclick: () => wirePick("request", o, more) }, `Ask for ${money(more)} more`)));
+    more > 0 && open_(o) && !wireDown(d) && el("div", { class: "acts" }, el("button", { class: "btn s p", type: "button", disabled: wire.busy, onclick: () => wirePick("request", o, more) }, `Ask for ${money(more)} more`)));
 }
+// "" = wire messages can be sent from here; "signin" = the shop PC lost its Hana sign-in; "off" = it is not checking Hana at all
+function wireDown(d) { const stale = d && d.beat && d.beat.at ? (Date.now() - new Date(d.beat.at)) / 60000 : 999; return !d || d.error ? "off" : d.mode === "signin" ? "signin" : d.mode === "off" || stale > 10 ? "off" : ""; }
 async function wireSend(o) {
+  if (wireDown(wire.data)) return toast("Not sent: the shop PC cannot reach Hana right now. Send it in Hana itself.", true);
   const kind = wire.kind, text = wire.text.trim(), amount = kind === "request" ? Number(wire.amount) : null;
   if (!text) return toast("Type the message first", true);
   if (kind === "request" && !(amount > 0)) return toast("Type the extra amount you are asking for", true);
   const photo = kind === "dlcf" ? ((o.media_list || []).filter(m => m.kind === "proof" && m.type === "photo" && m.state === "ready").pop() || {}).path || null : null;
-  const test = wire.data && wire.data.mode !== "live";
+  const test = wire.data.mode !== "live";
   if (!await ask(`${WIRE_NAME[kind]} for ${label(o)}:\n\n"${text}"\n\n` + (photo ? "The delivery photo goes with it.\n\n" : "")
     + (test ? "Test mode is on: nothing will really be sent. You will see exactly what would go." : "This goes to the wire service now, through Hana. It cannot be taken back."), test ? "Try it (test)" : "Send it")) return;
   wire.busy = true; drawer();
@@ -2378,16 +2384,18 @@ function wireBox(o) {
   const d = wire.data;
   if (!d) return sec("Wire service", el("small", { class: "sub" }, "Reading the messages…"));
   const stale = d.beat && d.beat.at ? (Date.now() - new Date(d.beat.at)) / 60000 : 999;
-  const state = d.error ? d.error : d.mode === "signin" ? "The shop PC is not signed in to Hana, so wire messages cannot be read or sent from here right now."
-    : d.mode === "off" || stale > 10 ? "The shop PC is not checking Hana right now. Messages here may be out of date, and nothing can be sent."
+  const down = wireDown(d);
+  const state = d.error ? d.error : down === "signin" ? "The shop PC is signed out of Hana, so wire messages cannot be read or sent from here right now. Send this one in Hana itself. To use Bloom Desk for it again: " + WIRE_HOW
+    : down ? "The shop PC is not checking Hana right now. Messages here may be out of date, and nothing can be sent from here: send it in Hana itself."
     : d.mode === "test" ? "Test mode: messages are read from Hana, but nothing you send here really goes out yet." : "";
-  const waiting = d.jobs.some(j => j.state === "wanted" || j.state === "sending");
+  const lost = j => j.state === "wanted" && Date.now() - new Date(j.at) > 10 * 60000;      // the shop PC never picked it up: it was NOT sent and never will be
+  const waiting = d.jobs.some(j => (j.state === "wanted" && !lost(j)) || j.state === "sending");
   const B2 = (label_, fn, cls) => el("button", { class: "btn s " + (cls || "q"), type: "button", disabled: wire.busy || waiting, onclick: fn }, label_);
   const msgs = d.msgs.map(m => el("div", { class: "wm " + m.dir }, el("b", {}, (m.dir === "in" ? "" : "We sent: ") + (m.title || "").trim()), m.body && el("span", {}, m.body),
     el("small", {}, [fmtStamp(m.at), m.total && m.total.trim() && "order value $" + m.total.trim()].filter(Boolean).join(" · "))));
-  const jobs = d.jobs.filter(j => j.state !== "sent").slice(-3).map(j => el("div", { class: "wm job " + j.state }, el("b", {}, WIRE_NAME[j.kind] + ": " + (j.state === "wanted" || j.state === "sending" ? "sending…" : j.state === "held" ? "not sent (test mode)" : j.state === "failed" ? "NOT sent" : j.state)),
-    el("span", {}, j.state === "failed" ? j.error : j.state === "held" ? j.answer : j.body), el("small", {}, [j.by, fmtStamp(j.at)].filter(Boolean).join(" · "))));
-  const compose = wire.kind && [el("b", {}, WIRE_NAME[wire.kind]),
+  const jobs = d.jobs.filter(j => j.state !== "sent").slice(-3).map(j => el("div", { class: "wm job " + (lost(j) ? "failed" : j.state) }, el("b", {}, WIRE_NAME[j.kind] + ": " + (lost(j) ? "NOT sent" : j.state === "wanted" || j.state === "sending" ? "sending…" : j.state === "held" ? "not sent (test mode)" : j.state === "failed" ? "NOT sent" : j.state)),
+    el("span", {}, lost(j) ? "The shop PC never picked this up (it was signed out of Hana or switched off), so nothing went to the wire service. It will not be sent later." : j.state === "failed" ? j.error : j.state === "held" ? j.answer : j.body), el("small", {}, [j.by, fmtStamp(j.at)].filter(Boolean).join(" · "))));
+  const compose = !down && wire.kind && [el("b", {}, WIRE_NAME[wire.kind]),
     wire.kind === "request" && el("label", { class: "row" }, el("span", {}, "Extra amount $"), el("input", { class: "in", type: "number", inputmode: "decimal", min: "0", step: "0.01", style: "max-width:120px", value: wire.amount, "aria-label": "Extra amount in dollars",
       oninput: e => { wire.amount = e.target.value; const n = Number(wire.amount); if (n > 0) { wire.text = wire.text.replace(/\$\s*[\d.,]*\d/, "$" + n.toFixed(2)); const ta = document.getElementById("wire-text"); if (ta) ta.value = wire.text; } } })),
     el("textarea", { class: "in", id: "wire-text", rows: 4, maxlength: 600, "aria-label": "Message to the wire service", oninput: e => { wire.text = e.target.value; } }, wire.text),
@@ -2396,7 +2404,7 @@ function wireBox(o) {
   return sec("Wire service", state && el("small", { class: "rt-late" }, state), isOwner() && !wire.kind && wireCheck(o, d, wirePrice(o)),
     hm && el("small", { class: hm.state === "failed" || hm.state === "missing" ? "rt-late" : "sub" }, (hm.state === "done" ? "Marked delivered in Hana ✓ " : hm.state === "already" ? "Hana already had it as delivered. " : "Not marked delivered in Hana yet: ") + (hm.note || "") + " · " + fmtStamp(hm.at)),
     msgs.length ? el("div", { class: "wms" }, msgs) : el("small", { class: "sub" }, "No messages with the wire service on this order yet."), jobs,
-    compose || el("div", { class: "acts" }, open_(o) && gotIn && B2("Accept", () => wirePick("ans", o, 0, "Thank You. We Accept This Order At The New Price And Will Fill It."), "p"),
+    compose || !down && el("div", { class: "acts" }, open_(o) && gotIn && B2("Accept", () => wirePick("ans", o, 0, "Thank You. We Accept This Order At The New Price And Will Fill It."), "p"),
       open_(o) && WIRE_KINDS.map(([k, t]) => B2(t, () => wirePick(k, o))),
       o.status === "delivered" && B2("Send delivery confirmation", () => wirePick("dlcf", o))));
 }
@@ -3170,11 +3178,22 @@ function appWatch() {
   setTimeout(appCheck, 4000);
 }
 
+const WIRE_HOW = "On the shop PC, double-click \u201cHana sign-in\u201d on the desktop and type the Hana user name and password.";
+function hanaSignBox() {
+  modal("Signed out of Hana", el("p", {}, "The shop PC keeps its own sign-in to Hana for wire orders. Hana has ended it, so until someone signs in again:"),
+    el("p", { class: "sub" }, "\u2022 messages from the wire services (answers, price changes, cancellations) do not show in Bloom Desk"),
+    el("p", { class: "sub" }, "\u2022 Request $$$, Answer, Ask and Reject cannot be sent from Bloom Desk: send them in Hana itself"),
+    el("p", { class: "sub" }, "\u2022 finished deliveries are not marked Delivered in Hana, so the wire service gets no delivery confirmation from here"),
+    el("p", {}, el("b", {}, "To fix it: "), WIRE_HOW + " This line goes away within a minute or two once it worked."),
+    el("p", { class: "sub" }, "New orders, cancellations and everything else still arrive as usual: that feed does not need the sign-in."),
+    el("div", { class: "acts" }, B("Close", e => e.target.closest(".modal").remove(), "p")));
+}
 function systemBox() {
   const h = health(), b = home.beats, line = (name, k, extra) => el("div", { class: "row" }, el("span", { class: "grow" }, name), el("span", { class: "sub" }, b[k] ? ago(b[k].at) + (extra || "") : "never"));
   modal("System status", el("p", { class: "sub" }, "The shop PC feeds this dashboard. If it is off or offline, new orders stop arriving here until it is back."),
     line("Orders from the website and Hana (checked every minute)", "orders", b.orders ? ` · ${b.orders.info.web} web, ${b.orders.info.hana} Hana in view` : ""),
     line("Hana export (every 3 minutes, 7am to 9pm)", "hana", b.hana && b.hana.info.ok === false ? " · FAILED" : ""),
+    line("Wire messages through Hana (every minute)", "wire", b.wire && b.wire.ok === false ? " \u00b7 SIGNED OUT of Hana" : ""),
     line("Burq couriers (every minute, 7am to 9pm)", "burq", b.burq && b.burq.info.mode ? ` · booking mode: ${b.burq.info.mode}` : ""),
     line("Video compression and the OneDrive copy", "media", b.media && b.media.info.waiting ? ` · ${b.media.info.waiting} waiting` : ""),
     el("div", { class: "row" }, el("span", { class: "grow" }, "Customer messages"), el("span", { class: "sub" }, home.mode === "live" ? "LIVE" : "record-only (nothing is sent)")),
