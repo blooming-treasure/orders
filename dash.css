@@ -998,3 +998,15 @@ body.prodfull .pit{font-size:1.4rem}body.prodfull .ppic{width:200px;height:200px
 .rt-road{color:#8A4B00;background:var(--warn-bg);border-radius:8px;padding:6px 9px;font-size:.84rem}
 /* 2026-12-05: the Send to Burq box (courier note + apt / room number, both editable) */
 .bqbox{display:grid;gap:6px}.bqbox label{font-weight:600;font-size:.86rem;margin-top:8px}.bqbox textarea{width:100%;resize:vertical;min-height:112px;line-height:1.4}.bqbox .acts{justify-content:space-between;align-items:center}
+/* 2026-12-08 cancel an order: the quiet button in the popup's header, the cancelled line, the question box */
+.btn.cx{margin-left:auto;border-color:transparent;color:var(--bad);font-weight:550}
+.btn.cx:hover{border-color:var(--bad)}
+.cxl{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:var(--bad-bg);color:var(--bad);border-radius:10px;padding:8px 12px;font-weight:550;font-size:.9rem}
+.cxl>span{flex:1 1 240px;min-width:0;overflow-wrap:anywhere}
+.cxl .btn{background:var(--white);border-color:var(--bad);color:var(--bad)}
+.cxwho{margin:0}
+.cxsec{display:flex;flex-direction:column;gap:8px}
+.cxlist{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;font-size:.9rem;color:var(--mute)}
+.cxlist li.bad{color:var(--bad);font-weight:550}
+.btn.p.cxyes{background:var(--bad);border-color:var(--bad);color:#fff}
+.btn.p.cxyes:disabled{opacity:.45}

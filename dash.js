@@ -7,13 +7,13 @@ const EV = { "order.received": "Order received", "prep.started": "Started making
   "bloom.photo_added": "Arrangement photo added", "delivery.assigned": "Driver assigned", "delivery.unassigned": "Driver removed",
   "delivery.booked": "Courier booking", "delivery.out": "Out for delivery", "delivery.completed": "Delivered", "pickup.collected": "Collected",
   "delivery.failed": "Could not deliver", "delivery.delayed": "Running late", "issue.resolved": "Problem cleared", "order.cancelled": "Cancelled",
-  "note.added": "Note", "media.added": "File added", "step.undone": "Undone" };
+  "note.added": "Note", "media.added": "File added", "step.undone": "Undone", "order.restored": "Put back" };
 const STEPS = ["prep.started", "order.ready", "pickup.ready", "delivery.out", "delivery.completed", "pickup.collected", "delivery.failed", "delivery.delayed"];   // what Undo can take back
 const SRC = { shopify: "website", hana: "Hana", hana_mark: "marked in Hana, not verified", shopify_mark: "marked in Shopify, not verified", burq: "Burq", driver: "driver", staff: "staff" };
 const MSG = { confirm_phone: "We have your order", bloom_reveal: "Arrangement photo", on_its_way: "On its way", delivered: "Delivered", delivery_problem: "Delivery problem",
   pickup_ready: "Ready to collect", review_ask: "Review invitation", review_nudge: "Review reminder", thank_you_15: "Thank-you 15% code" };
 const MSG_STATE = { shadow: "Recorded only", queued: "Waiting to send", sent: "Sent", skipped: "Skipped", failed: "Failed", held: "On hold" };
-const ACT = { "order.new": "Typed in a new order", "order.new.paid": "Marked a typed-in order paid", "order.new.cancel": "Cancelled a typed-in order", "order.new.text": "Texted a pay link",
+const ACT = { "order.cancel": "Cancelled the order", "order.uncancel": "Put a cancelled order back", "order.new": "Typed in a new order", "order.new.paid": "Marked a typed-in order paid", "order.new.cancel": "Cancelled a typed-in order", "order.new.text": "Texted a pay link",
   "order.new.email": "Emailed a pay link", "team.code": "Made an access code", "device.code": "Signed in with an access code", "device.first": "Signed in on a first device", "device.asked": "New device asked for access", "order.view": "Opened an order", "customer.view": "Opened a customer",
   "orders.search": "Searched orders", "orders.export": "Exported orders", "customers.search": "Searched customers", "order.start": "Started making", "order.ready": "Marked ready", "order.out": "Marked out for delivery",
   "order.delivered": "Marked delivered", "order.problem": "Marked could not deliver", "order.delayed": "Marked running late", "order.resolve": "Cleared a problem", "order.undo": "Undid a step", "chat.view": "Read a customer's texts", "chat.send": "Sent a text", "order.burq_book": "Picked a Burq courier",
@@ -2537,6 +2537,15 @@ function drawDrawer() {
     // a Burq courier was booked but never took it (cancelled, no-show) and the shop drove it: no step button shows while Burq "has" the order
     o.status === "ready" && o.fulfil !== "pickup" && d && d.provider === "burq" && B("We delivered it ourselves", () => act(o, "delivered"), "", { title: "Use this when the Burq courier did not take the order and the shop delivered it. Marks the order delivered." }),
     last && last.type !== "step.undone" && ["staff", "driver"].includes(last.source) && Date.now() - new Date(last.at) < 864e5 && B("Undo: " + EV[last.type], () => act(o, "undo"), "q", { title: "Takes back the last step the team tapped (within 24 hours)." })].filter(Boolean);
+  // Cancelled (057). Who, when and why come from the order's history. "Put it back" only for an order cancelled in
+  // Bloom Desk that neither Shopify nor Hana cancelled as well (the database refuses it otherwise).
+  const cxEv = o.status === "cancelled" ? o.events.filter(e => e.type === "order.cancelled").pop() : null;
+  const cxHere = !!cxEv && cxEv.source === "staff" && !o.events.some(e => e.type === "order.cancelled" && e.source !== "staff");
+  const cxLine = o.status !== "cancelled" ? null : el("div", { class: "cxl" },
+    el("span", {}, !cxEv ? "Cancelled" : cxEv.source === "staff" ? `Cancelled in Bloom Desk${cxEv.by ? " by " + cxEv.by : ""}, ${fmtStamp(cxEv.at)}${cxEv.note ? ": " + cxEv.note : ""}`
+      : `Cancelled in ${cxEv.source === "shopify" ? "Shopify" : cxEv.source === "hana" ? "Hana" : SRC[cxEv.source] || cxEv.source}, ${fmtStamp(cxEv.at)}`),
+    cxHere && B("Put it back", () => putBack(o), "s", { title: "Takes the cancellation back: the order returns to where it was." }));
+  const cxBtn = o.status !== "cancelled" && B("Cancel order", () => cancelBox(o), "q s cx", { title: "Cancels this order in Bloom Desk. It asks first." });
   const texts = !c || !c.phones.length || !open_(o) ? null : o.sms_updates ? el("div", { class: "acts" }, el("small", {}, "Order texts are on for this buyer."), B("They said no", () => act(o, "sms_no"), "q s"))
     : el("div", { class: "acts" }, el("small", {}, o.sms_asked ? "Buyer said no to texts." : "Ask: “May we text you updates about this order?”"), B("Said yes", () => act(o, "sms_yes"), "s"), !o.sms_asked && B("Said no", () => act(o, "sms_no"), "q s"));
   // The Burq courier's positions are kept (about every 20 seconds while it is on its way), so the route can be looked
@@ -2655,7 +2664,8 @@ function drawDrawer() {
         (o.problem || o.issue) && el("span", { class: "tag b" }, o.problem === "delayed" ? "Running late" : "Could not deliver"), x.hana_status === "Rejected" && el("span", { class: "tag b" }, "Rejected in Hana"),
         el("span", { class: "sub" }, [ordNo(o.order), dayLabel(o.due_date), o.due_window].filter(Boolean).join(" · "))),
       o.status !== "cancelled" && el("div", { class: "steps", title: ST[o.status] }, [0, 1, 2, 3, 4].map(i => el("span", { class: i <= rank ? "on" : "" }))),
-      moves.length ? el("div", { class: "acts" }, moves) : null),
+      cxLine,
+      moves.length || cxBtn ? el("div", { class: "acts" }, moves, cxBtn) : null),
     el("div", { class: "body" },
       el("div", { class: "pcol c1" }, pic, secTo, secPhotos, secMap),
       el("div", { class: "pcol c2" }, secItems, secCard, secBanner, secDelivery),
@@ -2663,6 +2673,60 @@ function drawDrawer() {
   if (mapNode) drawMap(mapNode, [...(dest && path.length ? [{ ...dest, label: "Address", cls: "stop" }] : []),
     ...(d && d.lat ? [{ lat: d.lat, lng: d.lng, label: (d.driver || "Driver").split(" ")[0] + " · " + fmtTime(d.located_at), cls: d.provider === "burq" ? "b" : "" }]
       : cpts.length ? [{ lat: cpts[cpts.length - 1][0], lng: cpts[cpts.length - 1][1], label: "Courier, last reading " + fmtTime(cpts[cpts.length - 1][2]), cls: "b" }] : [])], path);
+}
+
+// ------------------------------------------------------------------------------------------ Cancel an order (057)
+// Owner 2026-12-08: "allow me to cancel an order on bloom desk". One box: a reason, what it does and does NOT do for
+// this kind of order (nobody is told, nothing is refunded, Shopify / Hana / the wire service / a booked Burq courier
+// are not touched), then one yes. "Put it back" takes it back.
+const CXL_WHY = [["customer", "Customer cancelled"], ["duplicate", "Duplicate order"], ["test", "Test order"], ["cannot", "We cannot fill it"], ["other", "Other"]];
+function cancelSays(o) {      // [sentence, is a warning]
+  const d = o.delivery, src = o.source === "shopify" ? "Shopify" : "Hana", drv = d && d.driver ? d.driver.split(" ")[0] : "The driver";
+  return [
+    ["It leaves Today, Orders, Deliveries and the sales figures. It stays in All orders, marked Cancelled.", false],
+    o.channel === "wire" ? ["The wire service is NOT told. To turn the order down, use Reject in the Wire service box or cancel it in Hana.", true]
+      : o.customer ? ["The buyer is NOT told by this. Messages that have not gone out yet are stopped, and their tracking page will say the order was cancelled. Call or text them yourself.", true] : null,
+    [`No money is refunded, and the order stays as it is in ${src}: cancel or refund it there too.`, true],
+    shopHas(o) ? [`${drv} has it ${o.status === "out" ? "and is on the way with it" : "on the route"}. It leaves the driver app: tell ${drv === "The driver" ? "the driver" : drv}.`, o.status === "out"] : null,
+    burqLive(o) && open_(o) ? ["A Burq courier is booked for it. This does NOT cancel the courier: cancel it in Burq (app.burqup.com).", true] : null,
+    o.status === "delivered" ? ["This order is already marked delivered.", true] : null,
+    ["A wrong tap can be taken back: open the order and press Put it back.", false]].filter(Boolean);
+}
+function cancelBox(o) {
+  let why = "";
+  const note = el("input", { class: "in", id: "cx-note", maxlength: 300, placeholder: "A few words (needed for Other)", "aria-label": "Why, in a few words" });
+  const chips = el("div", { class: "chips", role: "group", "aria-label": "Why is it cancelled" }, CXL_WHY.map(([v, text]) => el("button", { class: "chip", type: "button", "aria-pressed": "false", "data-v": v,
+    onclick: e => { why = v; for (const b of chips.children) b.setAttribute("aria-pressed", String(b === e.currentTarget)); yes.disabled = false; if (v === "other") note.focus(); } }, text)));
+  const yes = B("Yes, cancel this order", async () => {
+    if (!why || busy) return;
+    if (why === "other" && !note.value.trim()) { toast("Say in a few words why.", true); note.focus(); return; }
+    busy = true; yes.disabled = true;
+    try {
+      await call("dash_cancel", { p_order: o.id, p_reason: why, p_note: note.value.trim() });
+      m.remove();
+      await Promise.all([refresh(), route.order && loadDetail()]);
+      if (detail) detail.line = feedLine(detail.id);
+      toast("Cancelled: " + label(o), false, ["Put it back", () => putBack(o, true)]);
+    }
+    catch (e) { toast("Not cancelled: " + e.message, true); yes.disabled = false; }
+    finally { busy = false; show(); }
+  }, "p cxyes", { disabled: true, id: "cx-yes" });
+  const m = modal("Cancel this order?", el("p", { class: "cxwho" }, el("b", {}, label(o)), o.arrangement ? " · " + plain(o.arrangement) : ""),
+    el("div", { class: "cxsec" }, el("b", {}, "Why?"), chips, note),
+    el("ul", { class: "cxlist" }, cancelSays(o).map(([s, bad]) => el("li", { class: bad ? "bad" : "" }, s))),
+    el("div", { class: "acts" }, yes, B("No, keep it", () => m.remove(), "q")));
+}
+async function putBack(o, sure) {
+  if (!sure && !await ask(`Put this order back?\n\n${label(o)} returns to where it was before it was cancelled, with its driver if it had one. Messages that were stopped wait again.`, "Yes, put it back")) return;
+  if (busy) return; busy = true; show();
+  try {
+    const r = await call("dash_uncancel", { p_order: o.id });
+    await Promise.all([refresh(), route.order && loadDetail()]);
+    if (detail) detail.line = feedLine(detail.id);
+    toast(`Put back: ${label(o)}. It is \u201c${ST[r.status] || r.status}\u201d again.`);
+  }
+  catch (e) { toast("Not put back: " + e.message, true); }
+  finally { busy = false; show(); }
 }
 
 const CAME_PICK = [["", ""], ["gads", "Google Ads"], ["google", "Google search"], ["gbp", "Google Maps / Business listing"], ["ai", "ChatGPT / AI"], ["social", "Instagram / Facebook"],
