@@ -2684,9 +2684,9 @@ function cancelSays(o) {      // [sentence, is a warning]
   const d = o.delivery, src = o.source === "shopify" ? "Shopify" : "Hana", drv = d && d.driver ? d.driver.split(" ")[0] : "The driver";
   return [
     ["It leaves Today, Orders, Deliveries and the sales figures. It stays in All orders, marked Cancelled.", false],
-    o.channel === "wire" ? ["The wire service is NOT told. To turn the order down, use Reject in the Wire service box or cancel it in Hana.", true]
+    o.channel === "wire" ? ["The wire service is NOT told, and the order stays open in Hana. To turn it down, use Reject in the Wire service box or cancel it in Hana.", true]
       : o.customer ? ["The buyer is NOT told by this. Messages that have not gone out yet are stopped, and their tracking page will say the order was cancelled. Call or text them yourself.", true] : null,
-    [`No money is refunded, and the order stays as it is in ${src}: cancel or refund it there too.`, true],
+    o.channel === "wire" ? null : [`No money is refunded, and the order stays as it is in ${src}: cancel or refund it there too.`, true],
     shopHas(o) ? [`${drv} has it ${o.status === "out" ? "and is on the way with it" : "on the route"}. It leaves the driver app: tell ${drv === "The driver" ? "the driver" : drv}.`, o.status === "out"] : null,
     burqLive(o) && open_(o) ? ["A Burq courier is booked for it. This does NOT cancel the courier: cancel it in Burq (app.burqup.com).", true] : null,
     o.status === "delivered" ? ["This order is already marked delivered.", true] : null,
