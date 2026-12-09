@@ -1005,6 +1005,10 @@ body.prodfull .pit{font-size:1.4rem}body.prodfull .ppic{width:200px;height:200px
 .cxl>span{flex:1 1 240px;min-width:0;overflow-wrap:anywhere}
 .cxl .btn{background:var(--white);border-color:var(--bad);color:var(--bad)}
 .cxwho{margin:0}
+.cxsh{display:block;font-weight:450;font-size:.86rem;margin-top:3px;color:var(--ink)}
+.cxsh.bad{color:var(--bad);font-weight:600}
+.cxtick{display:flex;gap:10px;align-items:center;min-height:44px;padding:6px 12px;border:1px solid var(--line);border-radius:10px;font-weight:600;cursor:pointer}
+.cxtick input{width:20px;height:20px;flex:none;accent-color:var(--green)}
 .cxsec{display:flex;flex-direction:column;gap:8px}
 .cxlist{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;font-size:.9rem;color:var(--mute)}
 .cxlist li.bad{color:var(--bad);font-weight:550}

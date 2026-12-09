@@ -2340,7 +2340,15 @@ function burqLine(o, compact) {
 
 // ------------------------------------------------------------------------------------------ the order panel
 const feedLine = id => JSON.stringify((home && home.orders.find(o => o.id === id)) || null);
-async function loadDetail() { if (route.order) { const d = await call("dash_order", { p_order: route.order }); if (route.order === d.id) { detail = d; detail.readAt = Date.now(); detail.line = feedLine(d.id); } } }
+async function loadDetail() {
+  if (!route.order) return;
+  const d = await call("dash_order", { p_order: route.order });
+  // 058: a Shopify order cancelled in Bloom Desk: is Shopify cancelled too, waiting, or did Shopify refuse?
+  if (d.status === "cancelled" && d.source === "shopify" && (d.events || []).some(e => e.type === "order.cancelled" && e.source === "staff")) {
+    try { d.cx = await call("dash_cancel_info", { p_order: d.id }); } catch (e) { d.cx = null; }
+  }
+  if (route.order === d.id) { detail = d; detail.readAt = Date.now(); detail.line = feedLine(d.id); }
+}
 // Every read of an order is written to the activity log, so the open popup is not re-read with every 15-second refresh:
 // only when its line in the feed changed (status, driver, Burq, files...) or a minute has passed (notes from others).
 const detailStale = () => !detail || detail.id !== route.order || detail.line !== feedLine(route.order) || Date.now() - detail.readAt > 60000;
@@ -2539,11 +2547,24 @@ function drawDrawer() {
     last && last.type !== "step.undone" && ["staff", "driver"].includes(last.source) && Date.now() - new Date(last.at) < 864e5 && B("Undo: " + EV[last.type], () => act(o, "undo"), "q", { title: "Takes back the last step the team tapped (within 24 hours)." })].filter(Boolean);
   // Cancelled (057). Who, when and why come from the order's history. "Put it back" only for an order cancelled in
   // Bloom Desk that neither Shopify nor Hana cancelled as well (the database refuses it otherwise).
-  const cxEv = o.status === "cancelled" ? o.events.filter(e => e.type === "order.cancelled").pop() : null;
-  const cxHere = !!cxEv && cxEv.source === "staff" && !o.events.some(e => e.type === "order.cancelled" && e.source !== "staff");
+  // 058: a cancel made here can also cancel the order in Shopify, 10 minutes later (o.cx = where that stands). Once
+  // Shopify is cancelled there is no way back.
+  const cxAll = o.status === "cancelled" ? o.events.slice(o.events.map(e => e.type).lastIndexOf("order.restored") + 1).filter(e => e.type === "order.cancelled") : [];
+  const cxStaff = cxAll.filter(e => e.source === "staff").pop(), cxOther = cxAll.find(e => e.source !== "staff");
+  const cxEv = cxStaff || cxOther || null, cxSh = cxStaff && o.cx && o.cx.shopify || null;
+  const cxHere = !!cxStaff && !cxOther && !(cxSh && cxSh.state === "done");
+  const cxSrc = s => s === "shopify" ? "Shopify" : s === "hana" ? "Hana" : SRC[s] || s;
+  const cxDue = cxSh && !cxSh.state && o.cx.at ? new Date(new Date(o.cx.at).getTime() + (o.cx.hold_min || 10) * 60000) : null;
+  const cxAlso = !cxStaff ? null                                                                     // [sentence, is a warning]
+    : cxSh && cxSh.state === "done" || cxOther && cxOther.source === "shopify" ? [`Also cancelled in Shopify, ${fmtStamp(cxSh && cxSh.state === "done" ? cxSh.at : cxOther.at)}. No money was refunded: if it was paid, refund it in Shopify.`, false]
+    : cxOther ? [`Also cancelled in ${cxSrc(cxOther.source)}, ${fmtStamp(cxOther.at)}.`, false]
+    : cxSh && cxSh.state === "failed" ? [`NOT cancelled in Shopify: ${cxSh.note || "Shopify did not answer"}. Cancel it in Shopify yourself.`, true]
+    : cxDue ? [cxDue > Date.now() ? `Shopify is cancelled too at about ${fmtTime(cxDue.toISOString())}. Until then it can be put back.` : "Shopify is being cancelled now: the shop PC does it within a minute or two (it must be on).", false]
+    : o.cx && o.source === "shopify" ? ["Still open in Shopify: cancel or refund it there.", false] : null;
   const cxLine = o.status !== "cancelled" ? null : el("div", { class: "cxl" },
     el("span", {}, !cxEv ? "Cancelled" : cxEv.source === "staff" ? `Cancelled in Bloom Desk${cxEv.by ? " by " + cxEv.by : ""}, ${fmtStamp(cxEv.at)}${cxEv.note ? ": " + cxEv.note : ""}`
-      : `Cancelled in ${cxEv.source === "shopify" ? "Shopify" : cxEv.source === "hana" ? "Hana" : SRC[cxEv.source] || cxEv.source}, ${fmtStamp(cxEv.at)}`),
+      : `Cancelled in ${cxSrc(cxEv.source)}, ${fmtStamp(cxEv.at)}`,
+      cxAlso && el("small", { class: "cxsh" + (cxAlso[1] ? " bad" : "") }, cxAlso[0])),
     cxHere && B("Put it back", () => putBack(o), "s", { title: "Takes the cancellation back: the order returns to where it was." }));
   const cxBtn = o.status !== "cancelled" && B("Cancel order", () => cancelBox(o), "q s cx", { title: "Cancels this order in Bloom Desk. It asks first." });
   const texts = !c || !c.phones.length || !open_(o) ? null : o.sms_updates ? el("div", { class: "acts" }, el("small", {}, "Order texts are on for this buyer."), B("They said no", () => act(o, "sms_no"), "q s"))
@@ -2679,21 +2700,35 @@ function drawDrawer() {
 // Owner 2026-12-08: "allow me to cancel an order on bloom desk". One box: a reason, what it does and does NOT do for
 // this kind of order (nobody is told, nothing is refunded, Shopify / Hana / the wire service / a booked Burq courier
 // are not touched), then one yes. "Put it back" takes it back.
+// 058 (owner: "Yes, Shopify too"): an order that lives in Shopify has a tick "Also cancel it in Shopify", on by default.
+// The shop PC cancels it there 10 minutes later: no refund, no email. A delivered order has no tick (Shopify does not
+// cancel a fulfilled order).
+const cxShopCan = o => o.source === "shopify" && o.status !== "delivered";
 const CXL_WHY = [["customer", "Customer cancelled"], ["duplicate", "Duplicate order"], ["test", "Test order"], ["cannot", "We cannot fill it"], ["other", "Other"]];
-function cancelSays(o) {      // [sentence, is a warning]
+function cancelSays(o, shop) {      // [sentence, is a warning]; shop = the Shopify tick is on
   const d = o.delivery, src = o.source === "shopify" ? "Shopify" : "Hana", drv = d && d.driver ? d.driver.split(" ")[0] : "The driver";
   return [
     ["It leaves Today, Orders, Deliveries and the sales figures. It stays in All orders, marked Cancelled.", false],
     o.channel === "wire" ? ["The wire service is NOT told, and the order stays open in Hana. To turn it down, use Reject in the Wire service box or cancel it in Hana.", true]
       : o.customer ? ["The buyer is NOT told by this. Messages that have not gone out yet are stopped, and their tracking page will say the order was cancelled. Call or text them yourself.", true] : null,
-    o.channel === "wire" ? null : [`No money is refunded, and the order stays as it is in ${src}: cancel or refund it there too.`, true],
+    o.channel === "wire" ? null
+      : shop ? ["It is also cancelled in Shopify, 10 minutes from now. Shopify sends the buyer no email.", false]
+      : o.source === "shopify" && o.status === "delivered" ? ["Shopify does not cancel an order that is already fulfilled, so it stays as it is in Shopify.", true]
+      : [`The order stays as it is in ${src}: cancel it there too.`, true],
+    o.channel === "wire" ? null : [`No money is refunded. To give money back, refund the order in ${src}.`, true],
     shopHas(o) ? [`${drv} has it ${o.status === "out" ? "and is on the way with it" : "on the route"}. It leaves the driver app: tell ${drv === "The driver" ? "the driver" : drv}.`, o.status === "out"] : null,
     burqLive(o) && open_(o) ? ["A Burq courier is booked for it. This does NOT cancel the courier: cancel it in Burq (app.burqup.com).", true] : null,
     o.status === "delivered" ? ["This order is already marked delivered.", true] : null,
-    ["A wrong tap can be taken back: open the order and press Put it back.", false]].filter(Boolean);
+    shop ? ["A wrong tap can be taken back for 10 minutes: open the order and press Put it back. Once Shopify is cancelled it cannot be put back.", false]
+      : ["A wrong tap can be taken back: open the order and press Put it back.", false]].filter(Boolean);
 }
 function cancelBox(o) {
-  let why = "";
+  let why = "", shop = cxShopCan(o);
+  const list = el("ul", { class: "cxlist" });
+  const says = () => list.replaceChildren(...cancelSays(o, shop).map(([s, bad]) => el("li", { class: bad ? "bad" : "" }, s)));
+  const tick = cxShopCan(o) && el("label", { class: "cxtick" }, el("input", { type: "checkbox", id: "cx-shop", checked: "", onchange: e => { shop = e.target.checked; says(); } }),
+    el("span", {}, "Also cancel it in Shopify"));
+  says();
   const note = el("input", { class: "in", id: "cx-note", maxlength: 300, placeholder: "A few words (needed for Other)", "aria-label": "Why, in a few words" });
   const chips = el("div", { class: "chips", role: "group", "aria-label": "Why is it cancelled" }, CXL_WHY.map(([v, text]) => el("button", { class: "chip", type: "button", "aria-pressed": "false", "data-v": v,
     onclick: e => { why = v; for (const b of chips.children) b.setAttribute("aria-pressed", String(b === e.currentTarget)); yes.disabled = false; if (v === "other") note.focus(); } }, text)));
@@ -2702,18 +2737,18 @@ function cancelBox(o) {
     if (why === "other" && !note.value.trim()) { toast("Say in a few words why.", true); note.focus(); return; }
     busy = true; yes.disabled = true;
     try {
-      await call("dash_cancel", { p_order: o.id, p_reason: why, p_note: note.value.trim() });
+      await call("dash_cancel", { p_order: o.id, p_reason: why, p_note: note.value.trim(), p_shopify: shop });
       m.remove();
       await Promise.all([refresh(), route.order && loadDetail()]);
       if (detail) detail.line = feedLine(detail.id);
-      toast("Cancelled: " + label(o), false, ["Put it back", () => putBack(o, true)]);
+      toast("Cancelled: " + label(o) + (shop ? ". Shopify follows in 10 minutes." : ""), false, ["Put it back", () => putBack(o, true)]);
     }
     catch (e) { toast("Not cancelled: " + e.message, true); yes.disabled = false; }
     finally { busy = false; show(); }
   }, "p cxyes", { disabled: true, id: "cx-yes" });
   const m = modal("Cancel this order?", el("p", { class: "cxwho" }, el("b", {}, label(o)), o.arrangement ? " · " + plain(o.arrangement) : ""),
     el("div", { class: "cxsec" }, el("b", {}, "Why?"), chips, note),
-    el("ul", { class: "cxlist" }, cancelSays(o).map(([s, bad]) => el("li", { class: bad ? "bad" : "" }, s))),
+    tick, list,
     el("div", { class: "acts" }, yes, B("No, keep it", () => m.remove(), "q")));
 }
 async function putBack(o, sure) {
