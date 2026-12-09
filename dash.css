@@ -1005,6 +1005,15 @@ body.prodfull .pit{font-size:1.4rem}body.prodfull .ppic{width:200px;height:200px
 .cxl>span{flex:1 1 240px;min-width:0;overflow-wrap:anywhere}
 .cxl .btn{background:var(--white);border-color:var(--bad);color:var(--bad)}
 .cxwho{margin:0}
+.edg{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px}
+.edl{display:flex;flex-direction:column;gap:4px;min-width:0;font-size:.8rem;font-weight:600;color:var(--mute);grid-column:span 6}
+.edl:nth-child(3){grid-column:span 4}.edl:nth-child(4){grid-column:span 2}
+.edl:nth-child(5){grid-column:span 3}.edl:nth-child(6){grid-column:span 1}.edl:nth-child(7){grid-column:span 2}
+.edl .in{width:100%;min-width:0}
+.edw{position:relative}
+.edsay{display:block;margin-top:6px;color:var(--mute)}
+.edsay .bad{color:var(--bad);font-weight:600}
+@media (max-width:480px){.edl:nth-child(3),.edl:nth-child(4){grid-column:span 6}.edl:nth-child(5),.edl:nth-child(6),.edl:nth-child(7){grid-column:span 2}}
 .cxsh{display:block;font-weight:450;font-size:.86rem;margin-top:3px;color:var(--ink)}
 .cxsh.bad{color:var(--bad);font-weight:600}
 .cxtick{display:flex;gap:10px;align-items:center;min-height:44px;padding:6px 12px;border:1px solid var(--line);border-radius:10px;font-weight:600;cursor:pointer}

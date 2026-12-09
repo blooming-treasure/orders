@@ -7,13 +7,13 @@ const EV = { "order.received": "Order received", "prep.started": "Started making
   "bloom.photo_added": "Arrangement photo added", "delivery.assigned": "Driver assigned", "delivery.unassigned": "Driver removed",
   "delivery.booked": "Courier booking", "delivery.out": "Out for delivery", "delivery.completed": "Delivered", "pickup.collected": "Collected",
   "delivery.failed": "Could not deliver", "delivery.delayed": "Running late", "issue.resolved": "Problem cleared", "order.cancelled": "Cancelled",
-  "note.added": "Note", "media.added": "File added", "step.undone": "Undone", "order.restored": "Put back" };
+  "note.added": "Note", "media.added": "File added", "step.undone": "Undone", "order.restored": "Put back", "order.edited": "Delivery details changed" };
 const STEPS = ["prep.started", "order.ready", "pickup.ready", "delivery.out", "delivery.completed", "pickup.collected", "delivery.failed", "delivery.delayed"];   // what Undo can take back
 const SRC = { shopify: "website", hana: "Hana", hana_mark: "marked in Hana, not verified", shopify_mark: "marked in Shopify, not verified", burq: "Burq", driver: "driver", staff: "staff" };
 const MSG = { confirm_phone: "We have your order", bloom_reveal: "Arrangement photo", on_its_way: "On its way", delivered: "Delivered", delivery_problem: "Delivery problem",
   pickup_ready: "Ready to collect", review_ask: "Review invitation", review_nudge: "Review reminder", thank_you_15: "Thank-you 15% code" };
 const MSG_STATE = { shadow: "Recorded only", queued: "Waiting to send", sent: "Sent", skipped: "Skipped", failed: "Failed", held: "On hold" };
-const ACT = { "order.cancel": "Cancelled the order", "order.uncancel": "Put a cancelled order back", "order.new": "Typed in a new order", "order.new.paid": "Marked a typed-in order paid", "order.new.cancel": "Cancelled a typed-in order", "order.new.text": "Texted a pay link",
+const ACT = { "order.edit": "Changed an order's delivery details", "order.cancel": "Cancelled the order", "order.uncancel": "Put a cancelled order back", "order.new": "Typed in a new order", "order.new.paid": "Marked a typed-in order paid", "order.new.cancel": "Cancelled a typed-in order", "order.new.text": "Texted a pay link",
   "order.new.email": "Emailed a pay link", "team.code": "Made an access code", "device.code": "Signed in with an access code", "device.first": "Signed in on a first device", "device.asked": "New device asked for access", "order.view": "Opened an order", "customer.view": "Opened a customer",
   "orders.search": "Searched orders", "orders.export": "Exported orders", "customers.search": "Searched customers", "order.start": "Started making", "order.ready": "Marked ready", "order.out": "Marked out for delivery",
   "order.delivered": "Marked delivered", "order.problem": "Marked could not deliver", "order.delayed": "Marked running late", "order.resolve": "Cleared a problem", "order.undo": "Undid a step", "chat.view": "Read a customer's texts", "chat.send": "Sent a text", "order.burq_book": "Picked a Burq courier",
@@ -2347,6 +2347,8 @@ async function loadDetail() {
   if (d.status === "cancelled" && d.source === "shopify" && (d.events || []).some(e => e.type === "order.cancelled" && e.source === "staff")) {
     try { d.cx = await call("dash_cancel_info", { p_order: d.id }); } catch (e) { d.cx = null; }
   }
+  // 059: its delivery details were changed in Bloom Desk: is that change still in force, and has Shopify got it?
+  if ((d.events || []).some(e => e.type === "order.edited")) { try { d.ed = await call("dash_edit_info", { p_order: d.id }); } catch (e) { d.ed = null; } }
   if (route.order === d.id) { detail = d; detail.readAt = Date.now(); detail.line = feedLine(d.id); }
 }
 // Every read of an order is written to the activity log, so the open popup is not re-read with every 15-second refresh:
@@ -2610,9 +2612,17 @@ function drawDrawer() {
   const fold = (kind, ic, title, hint, ...kids) => el("details", { class: "sec k fold k-" + kind, open: drawer.open[kind] ? true : null, ontoggle: e => { drawer.open[kind] = e.target.open; } },
     el("summary", {}, el("span", { class: "kic" }, icon(ic, 15)), el("span", {}, title), el("small", {}, hint || "")), el("div", { class: "in-fold" }, kids));
   const np = wirePrice(o);
+  // 059: a change made in Bloom Desk that is still in force (o.ed), and where the source stands
+  const edSh = o.ed && o.ed.shopify, edSay = !o.ed ? null
+    : o.source !== "shopify" ? ["Hana still shows the old address: change it in Hana too.", true]
+    : !edSh || edSh.state === "done" ? ["Shopify has the new address too.", false]
+    : edSh.state === "failed" ? [`NOT changed in Shopify: ${edSh.note || "Shopify did not answer"}. Change it in Shopify yourself. Bloom Desk uses the new address.`, true]
+    : ["Shopify gets the new address within a minute or two (the shop PC does it, so it must be on).", false];
+  const edLine = o.ed && el("small", { class: "edsay" }, `Changed in Bloom Desk${o.ed.by ? " by " + o.ed.by : ""}, ${fmtStamp(o.ed.at)}. `, el("span", { class: edSay[1] ? "bad" : "" }, edSay[0]));
   const secTo = o.fulfil === "delivery" ? S("to", "pin", "Deliver to", r ? [el("b", { class: "big" }, r.name || o.for || ""), el("div", { class: "addr" }, addr),
         el("div", { class: "acts" }, el("a", { class: "btn s q", href: "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(addr), target: "_blank", rel: "noopener noreferrer" }, icon("pin", 15), " Map"),
-          r.phone && el("a", { class: "btn s q", href: "tel:" + r.phone }, icon("phone", 15), " " + phoneNice(r.phone)), B("Copy address", () => copyText(addr, "Address"), "s q"))] : el("small", {}, "No address on this order."),
+          r.phone && el("a", { class: "btn s q", href: "tel:" + r.phone }, icon("phone", 15), " " + phoneNice(r.phone)), B("Copy address", () => copyText(addr, "Address"), "s q"),
+          edCan(o) && B("Change", () => editToBox(o), "s q", { title: "Change who it is for, their phone or the delivery address. It asks first." })), edLine] : el("small", {}, "No address on this order."),
         o.instructions && el("div", { class: "quote" }, o.instructions), o.addr_note && el("small", { class: "sub" }, "Driver's note for this address: " + o.addr_note), extras)
     : o.fulfil === "pickup" ? S("to", "pin", "Pickup", o.instructions && el("div", { class: "quote" }, o.instructions), extras) : null;
   const secPhotos = S("ph", "camera", "Photos and videos", o.media_list.length || courierPics.length ? el("div", { class: "tiles" }, o.media_list.map(f => mediaTile(f, delMedia, showMedia)), courierPics.map(courierTile)) : el("small", { class: "sub" }, "Nothing added yet."), drawer.bar,
@@ -2762,6 +2772,98 @@ async function putBack(o, sure) {
   }
   catch (e) { toast("Not put back: " + e.message, true); }
   finally { busy = false; show(); }
+}
+
+// ------------------------------------------------------------------------- Change the delivery address (059)
+// Owner 2026-12-09: "sometime a customer calls us to change the delivery address ... allow me to edit an order in
+// bloomdesk". One box: who it is for, their phone, the address (street box suggests addresses from Google, which also
+// gives the map pin), what follows from the change, one Save. A Shopify order is changed in Shopify too by the shop
+// PC; Hana cannot be changed from here, and Bloom Desk keeps the new address on its own.
+const edCan = o => o.fulfil === "delivery" && !["delivered", "cancelled"].includes(o.status);
+function editSays(o, moved, pick) {      // [sentence, is a warning]
+  const d = o.delivery, drv = d && d.driver ? d.driver.split(" ")[0] : "";
+  return [
+    ["Bloom Desk, the driver app, the map and Burq use the new details from now on.", false],
+    o.source === "shopify" ? ["Shopify gets the new address too, within a minute or two.", false]
+      : ["Hana keeps the old address: it cannot be changed from here. Change it in Hana too." + (o.channel === "wire" ? " The wire service is not told." : ""), true],
+    shopHas(o) ? [`${drv || "The driver"} has this stop${o.status === "out" ? " and is on the way" : ""}. The driver app shows the new address at its next refresh: tell ${drv || "the driver"}.`, o.status === "out"] : null,
+    burqLive(o) && open_(o) ? ["A Burq courier is already booked with the OLD address. Change or cancel it in Burq (app.burqup.com).", true] : null,
+    moved && pick && pick.miles != null ? [`The new address is ${pick.miles} miles from the shop${pick.fee ? ` (delivery price for that distance: $${pick.fee})` : ""}. The order's delivery fee is not changed.`, false]
+      : moved ? ["The order's delivery fee is not changed.", false] : null,
+    moved && !pick ? ["Typed by hand, so it has no map pin yet. Pick the address from the list under the street box to put it on the map.", true] : null,
+    ["Nobody is messaged about this.", false]].filter(Boolean);
+}
+function editToBox(o) {
+  const r = o.recipient || {}, cut = String(r.address || "").indexOf(", ");
+  const was = { name: r.name || "", phone: r.phone ? phoneNice(r.phone) : "", street: cut < 0 ? r.address || "" : r.address.slice(0, cut), apt: cut < 0 ? "" : r.address.slice(cut + 2),
+    city: r.city || "", state: r.state || "MD", zip: String(r.zip || "").slice(0, 5) };
+  const f = Object.assign({}, was), norm = v => String(v || "").trim().replace(/\s+/g, " ").toLowerCase(), digits = v => String(v || "").replace(/\D/g, "").slice(-10);
+  const place = x => [x.street, x.city, x.state, x.zip].map(norm).join("|");
+  let pick = null, sess = "", seq = 0, timer = 0, off = false, picked = "";
+  const moved = () => place(f) !== place(was) || norm(f.apt) !== norm(was.apt);
+  const changed = () => moved() || norm(f.name) !== norm(was.name) || digits(f.phone) !== digits(was.phone);
+  const wrong = () => !f.name.trim() ? "Type who the flowers are for." : f.street.trim().length < 3 ? "Type the street address." : !f.city.trim() ? "Type the city."
+    : !/^[A-Za-z]{2}$/.test(f.state.trim()) ? "The state is two letters, like MD." : !/^\d{5}$/.test(f.zip.trim()) ? "The ZIP is five digits." : f.phone.trim() && !usPhone(f.phone) ? "That phone number does not look right." : "";
+  const list = el("ul", { class: "cxlist" }), hint = el("small", { class: "sub", id: "ed-hint" }), sugg = el("div", { class: "sugg", role: "listbox", "aria-label": "Addresses" });
+  sugg.hidden = true;
+  const says = () => {
+    if (pick && pick.key !== place(f)) pick = null;                       // the picked address was changed by hand: its pin no longer fits
+    list.replaceChildren(...editSays(o, moved(), pick).map(([s, bad]) => el("li", { class: bad ? "bad" : "" }, s)));
+    const w = wrong(); hint.textContent = !changed() ? "Nothing is changed yet." : w; save.disabled = !changed() || !!w;
+  };
+  const box = (key, label, more, wide) => { const i = el("input", Object.assign({ class: "in", id: "ed-" + key, value: f[key], "aria-label": label, oninput: e => { f[key] = e.target.value; if (key === "street") search(); says(); } }, more));
+    return [el("label", { class: "edl" + (wide ? " wide" : "") }, el("span", {}, label), key === "street" ? el("div", { class: "edw" }, i, sugg) : i), i]; };
+  const put = (key, v) => { f[key] = v; ins[key].value = v; };
+  const session = () => sess || (sess = (crypto.randomUUID ? crypto.randomUUID() : Date.now() + "-" + Math.random().toString(16).slice(2)).slice(0, 36));
+  const choose = async p => {
+    const my = ++seq; sugg.hidden = true; put("street", p.main); picked = p.main; says();
+    try {
+      const a = await rpc("dash_addr_pick", { p_place: p.id, p_session: session() }); sess = "";
+      if (my !== seq || !a || a.off || a.error || !(a.street || a.name || a.city)) return;
+      const line = a.street || a.name || p.main;
+      put("street", line); picked = line; if (a.city) put("city", a.city); if (a.state) put("state", a.state); if (a.zip) put("zip", a.zip);
+      pick = a.lat != null && a.lng != null ? { lat: a.lat, lng: a.lng, miles: a.miles, fee: a.fee, key: place(f) } : null;
+      says();
+    } catch (e) { /* the address can always be typed by hand */ }
+  };
+  const search = () => {
+    clearTimeout(timer);
+    const q = f.street.trim();
+    if (off || q.length < 4 || q === picked) { sugg.hidden = true; return; }
+    timer = setTimeout(async () => {
+      const my = ++seq;
+      try {
+        const a = await rpc("dash_addr_suggest", { p_q: q, p_session: session() });
+        if (!a || my !== seq) return;
+        if (a.off) { off = true; return; }
+        if (!(a.list || []).length || document.activeElement !== ins.street) { sugg.hidden = true; return; }
+        sugg.replaceChildren(...a.list.map(p => el("button", { type: "button", class: "sopt", role: "option", onpointerdown: e => e.preventDefault(), onclick: () => choose(p) },
+          el("span", { class: "grow" }, el("span", { class: "amain" }, p.main), el("small", { class: "sub" }, p.rest)))), el("small", { class: "sub gattr" }, "powered by Google"));
+        sugg.hidden = false;
+      } catch (e) { /* typed by hand */ }
+    }, 200);
+  };
+  const save = B("Save the new details", async () => {
+    if (busy || wrong() || !changed()) return;
+    busy = true; save.disabled = true;
+    try {
+      await call("dash_order_edit", { p_order: o.id, p_to: Object.assign({ name: f.name.trim(), phone: f.phone.trim(), street: f.street.trim(), apt: f.apt.trim(), city: f.city.trim(), state: f.state.trim().toUpperCase(), zip: f.zip.trim() },
+        pick ? { lat: pick.lat, lng: pick.lng } : {}) });
+      m.remove();
+      await Promise.all([refresh(), route.order && loadDetail()]);
+      if (detail) detail.line = feedLine(detail.id);
+      toast("Changed: " + label(o) + (o.source === "shopify" ? ". Shopify follows in a minute or two." : ". Hana still has the old address."));
+    }
+    catch (e) { toast("Not changed: " + e.message, true); save.disabled = false; }
+    finally { busy = false; show(); }
+  }, "p", { disabled: true, id: "ed-save" });
+  const ins = {}, rows = [["name", "Who it is for", { maxlength: 80 }, 1], ["phone", "Their phone (if you have it)", { maxlength: 20, inputmode: "tel" }, 1],
+    ["street", "Street address", { maxlength: 100, autocomplete: "off", onblur: () => setTimeout(() => { sugg.hidden = true; }, 180) }, 1], ["apt", "Apt, unit or room", { maxlength: 40 }],
+    ["city", "City", { maxlength: 60 }], ["state", "State", { maxlength: 2 }], ["zip", "ZIP", { maxlength: 5, inputmode: "numeric" }]].map(([k, lab, more, wide]) => { const [node, i] = box(k, lab, more, wide); ins[k] = i; return node; });
+  const m = modal("Change the delivery details", el("p", { class: "cxwho" }, el("b", {}, label(o)), o.arrangement ? " \u00b7 " + plain(o.arrangement) : ""),
+    el("div", { class: "edg" }, rows), list, hint,
+    el("div", { class: "acts" }, save, B("No, leave it", () => m.remove(), "q")));
+  says();
 }
 
 const CAME_PICK = [["", ""], ["gads", "Google Ads"], ["google", "Google search"], ["gbp", "Google Maps / Business listing"], ["ai", "ChatGPT / AI"], ["social", "Instagram / Facebook"],
