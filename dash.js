@@ -2348,7 +2348,10 @@ async function loadDetail() {
     try { d.cx = await call("dash_cancel_info", { p_order: d.id }); } catch (e) { d.cx = null; }
   }
   // 059: its delivery details were changed in Bloom Desk: is that change still in force, and has Shopify got it?
-  if ((d.events || []).some(e => e.type === "order.edited")) { try { d.ed = await call("dash_edit_info", { p_order: d.id }); } catch (e) { d.ed = null; } }
+  // 060: the same for its day (ed = the address change, edw = the day change)
+  if ((d.events || []).some(e => e.type === "order.edited")) {
+    try { const r = await call("dash_edit_info", { p_order: d.id, p_all: true }) || {}; d.ed = r.to || null; d.edw = r.when || null; } catch (e) { d.ed = d.edw = null; }
+  }
   if (route.order === d.id) { detail = d; detail.readAt = Date.now(); detail.line = feedLine(d.id); }
 }
 // Every read of an order is written to the activity log, so the open popup is not re-read with every 15-second refresh:
@@ -2602,7 +2605,8 @@ function drawDrawer() {
   const pic = safeUrl(o.image) ? el("a", { class: "pic", ...picLink }, el("img", { src: o.image + (o.image.includes("?") ? "&" : "?") + "width=900", alt: o.arrangement || "Arrangement" }))
     : el("a", { class: "pic none", ...picLink }, el("small", { class: "sub" }, web ? "This product has no picture on the website. Click to open it there."
       : sent ? "No picture came with this order. Click to open the link the sender included." : "No picture came with this order (Hana sends text only). Click to search for what it looks like."));
-  const extras = x.extras && kv(Object.entries(x.extras).filter(([k]) => !["To", "Delivery date", "Pickup date", "Sender phone", "Occasion"].includes(k)));     // Vase, Notes, Fulfillment, Delivery time...
+  const extras = x.extras && kv(Object.entries(x.extras).filter(([k]) => !["To", "Delivery date", "Pickup date", "Sender phone", "Occasion"].includes(k)
+    && !(o.edw && ["Delivery time", "Pickup time"].includes(k))));      // 060: the day was changed here, so the website's old time is not repeated     // Vase, Notes, Fulfillment, Delivery time...
   // ---- The boxes of the popup (owner, 2026-12-01: "too much going on ... everything seems all same like a long
   // document"). Each box has its own icon and colour (S), the long history boxes start closed (fold), and the order is:
   //   PC, three columns:  picture, deliver to, photos  |  items, card message, banner, delivery (driver / Burq)  |
@@ -2619,12 +2623,19 @@ function drawDrawer() {
     : edSh.state === "failed" ? [`NOT changed in Shopify: ${edSh.note || "Shopify did not answer"}. Change it in Shopify yourself. Bloom Desk uses the new address.`, true]
     : ["Shopify gets the new address within a minute or two (the shop PC does it, so it must be on).", false];
   const edLine = o.ed && el("small", { class: "edsay" }, `Changed in Bloom Desk${o.ed.by ? " by " + o.ed.by : ""}, ${fmtStamp(o.ed.at)}. `, el("span", { class: edSay[1] ? "bad" : "" }, edSay[0]));
+  // 060: its day was changed in Bloom Desk and that change is still in force (o.edw)
+  const edwSrc = o.edw && o.edw.src || {}, edwLine = o.edw && el("small", { class: "edsay", id: "edw-say" },
+    `Day changed in Bloom Desk${o.edw.by ? " by " + o.edw.by : ""}, ${fmtStamp(o.edw.at)} (it was ${edwSrc.date ? fmtDate(edwSrc.date) : "no day"}${edwSrc.window ? ", " + edwSrc.window : ""}). `,
+    el("span", { class: "bad" }, o.source === "shopify" ? "Shopify still shows the old day." : "Hana still shows the old day: change it in Hana too."));
+  const dayBtn = edwCan(o) && B("Change day", () => editWhenBox(o), "s q", { title: "Change the day or the time. It asks first." });
   const secTo = o.fulfil === "delivery" ? S("to", "pin", "Deliver to", r ? [el("b", { class: "big" }, r.name || o.for || ""), el("div", { class: "addr" }, addr),
         el("div", { class: "acts" }, el("a", { class: "btn s q", href: "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(addr), target: "_blank", rel: "noopener noreferrer" }, icon("pin", 15), " Map"),
           r.phone && el("a", { class: "btn s q", href: "tel:" + r.phone }, icon("phone", 15), " " + phoneNice(r.phone)), B("Copy address", () => copyText(addr, "Address"), "s q"),
-          edCan(o) && B("Change", () => editToBox(o), "s q", { title: "Change who it is for, their phone or the delivery address. It asks first." })), edLine] : el("small", {}, "No address on this order."),
+          edCan(o) && B("Change address", () => editToBox(o), "s q", { title: "Change who it is for, their phone or the delivery address. It asks first." }), dayBtn), edLine, edwLine]
+          : [el("small", {}, "No address on this order."), dayBtn && el("div", { class: "acts" }, dayBtn), edwLine],
         o.instructions && el("div", { class: "quote" }, o.instructions), o.addr_note && el("small", { class: "sub" }, "Driver's note for this address: " + o.addr_note), extras)
-    : o.fulfil === "pickup" ? S("to", "pin", "Pickup", o.instructions && el("div", { class: "quote" }, o.instructions), extras) : null;
+    : o.fulfil === "pickup" ? S("to", "pin", "Pickup", el("b", { class: "big" }, dayLabel(o.due_date) + (o.due_window ? " · " + o.due_window : "")), dayBtn && el("div", { class: "acts" }, dayBtn), edwLine,
+        o.instructions && el("div", { class: "quote" }, o.instructions), extras) : null;
   const secPhotos = S("ph", "camera", "Photos and videos", o.media_list.length || courierPics.length ? el("div", { class: "tiles" }, o.media_list.map(f => mediaTile(f, delMedia, showMedia)), courierPics.map(courierTile)) : el("small", { class: "sub" }, "Nothing added yet."), drawer.bar,
         el("div", { class: "acts" }, B([icon("camera", 15), " Arrangement photo"], () => upload("bloom"), "s", { title: "The buyer sees this on the tracking page, and it marks the order ready." }),
           B("Delivery proof", () => upload("proof"), "s q"), B("Other", () => upload("other"), "s q")),
@@ -2862,6 +2873,57 @@ function editToBox(o) {
     ["city", "City", { maxlength: 60 }], ["state", "State", { maxlength: 2 }], ["zip", "ZIP", { maxlength: 5, inputmode: "numeric" }]].map(([k, lab, more, wide]) => { const [node, i] = box(k, lab, more, wide); ins[k] = i; return node; });
   const m = modal("Change the delivery details", el("p", { class: "cxwho" }, el("b", {}, label(o)), o.arrangement ? " \u00b7 " + plain(o.arrangement) : ""),
     el("div", { class: "edg" }, rows), list, hint,
+    el("div", { class: "acts" }, save, B("No, leave it", () => m.remove(), "q")));
+  says();
+}
+
+// ------------------------------------------------------------------------- Change the day and time (060)
+// Owner 2026-12-09: "Yes, add the day". Delivery and pickup orders that are not delivered or cancelled. Bloom Desk
+// keeps the new day by itself: neither Shopify (the day cannot be changed on an order) nor Hana can be told.
+// The DAY cannot change while the order is on its way or a shop driver has it on a route; the time always can.
+const edwCan = o => !["delivered", "cancelled"].includes(o.status);
+function whenSays(o, dayMoved) {      // [sentence, is a warning]
+  const d = o.delivery, drv = d && d.driver ? d.driver.split(" ")[0] : "";
+  return [
+    ["Today, Orders, Deliveries and the prep sheet show it on the new day and time.", false],
+    o.customer ? ["The buyer is not messaged. Their tracking page shows the new day: tell them yourself if they did not ask for it.", false] : null,
+    o.source === "shopify" ? ["Shopify keeps the old day (the day on a Shopify order cannot be changed), so Card Studio and Ribbon Studio still list it under the old day.", true]
+      : ["Hana keeps the old day: change it in Hana too." + (o.channel === "wire" ? " The wire service is not told." : ""), true],
+    !dayMoved && shopHas(o) ? [`${drv || "The driver"} has this stop: tell ${drv || "the driver"} about the new time.`, false] : null,
+    burqLive(o) && open_(o) ? ["A Burq courier is already booked. This does NOT change the courier: change or cancel it in Burq (app.burqup.com).", true] : null].filter(Boolean);
+}
+function editWhenBox(o) {
+  const pick = o.fulfil === "pickup", was = { date: o.due_date || "", win: o.due_window || "" }, f = Object.assign({}, was);
+  const norm = v => String(v || "").trim().replace(/\s+/g, " ").toLowerCase(), drv = o.delivery && o.delivery.driver ? o.delivery.driver.split(" ")[0] : "the driver";
+  const dayMoved = () => f.date !== was.date, changed = () => dayMoved() || norm(f.win) !== norm(was.win);
+  const wrong = () => !/^\d{4}-\d{2}-\d{2}$/.test(f.date) ? "Pick a day." : f.date < home.today ? "That day is already past."
+    : dayMoved() && o.status === "out" ? "It is on its way: take that step back first, then change the day."
+    : dayMoved() && shopHas(o) ? `${drv} has this stop on a route. Take it back from ${drv} first (in the Delivery box), then change the day.` : "";
+  const list = el("ul", { class: "cxlist" }), hint = el("small", { class: "sub", id: "ew-hint" });
+  const says = () => {
+    list.replaceChildren(...whenSays(o, dayMoved()).map(([s, bad]) => el("li", { class: bad ? "bad" : "" }, s)));
+    const w = wrong(); hint.textContent = !changed() ? "Nothing is changed yet." : w; hint.className = "sub" + (changed() && w ? " bad" : ""); save.disabled = !changed() || !!w;
+    for (const c of chips.children) c.setAttribute("aria-pressed", String(norm(c.dataset.v) === norm(f.win)));
+  };
+  const day = el("input", { class: "in", type: "date", id: "ew-date", value: f.date, min: home.today, "aria-label": (pick ? "Pickup" : "Delivery") + " day", oninput: e => { f.date = e.target.value; says(); } });
+  const win = el("input", { class: "in", id: "ew-win", value: f.win, maxlength: 40, placeholder: pick ? "Any time" : "Any time, or type one (2pm - 4pm)", "aria-label": "Time", oninput: e => { f.win = e.target.value; says(); } });
+  const chips = el("div", { class: "chips", role: "group", "aria-label": "Common times" }, [""].concat(N_TIMES[pick ? "pickup" : "delivery"].filter(Boolean)).map(v => el("button", { class: "chip", type: "button", "aria-pressed": "false", "data-v": v,
+    onclick: () => { f.win = v; win.value = v; says(); } }, v || "Any time")));
+  const save = B("Save the new day", async () => {
+    if (busy || wrong() || !changed()) return;
+    busy = true; save.disabled = true;
+    try {
+      await call("dash_order_when", { p_order: o.id, p_date: f.date, p_window: f.win.trim() });
+      m.remove();
+      await Promise.all([refresh(), route.order && loadDetail()]);
+      if (detail) detail.line = feedLine(detail.id);
+      toast(`Changed: ${label(o)}. Now ${dayLabel(f.date)}${f.win.trim() ? " \u00b7 " + f.win.trim() : ""}.` + (o.source === "shopify" ? "" : " Hana still has the old day."));
+    }
+    catch (e) { toast("Not changed: " + e.message, true); save.disabled = false; }
+    finally { busy = false; show(); }
+  }, "p", { disabled: true, id: "ew-save" });
+  const m = modal(pick ? "Change the pickup day" : "Change the delivery day", el("p", { class: "cxwho" }, el("b", {}, label(o)), o.arrangement ? " \u00b7 " + plain(o.arrangement) : ""),
+    el("div", { class: "ewg" }, el("label", { class: "edl" }, el("span", {}, "Day"), day), el("label", { class: "edl" }, el("span", {}, "Time"), win)), chips, list, hint,
     el("div", { class: "acts" }, save, B("No, leave it", () => m.remove(), "q")));
   says();
 }
