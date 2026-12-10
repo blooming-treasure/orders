@@ -7,7 +7,7 @@ const EV = { "order.received": "Order received", "prep.started": "Started making
   "bloom.photo_added": "Arrangement photo added", "delivery.assigned": "Driver assigned", "delivery.unassigned": "Driver removed",
   "delivery.booked": "Courier booking", "delivery.out": "Out for delivery", "delivery.completed": "Delivered", "pickup.collected": "Collected",
   "delivery.failed": "Could not deliver", "delivery.delayed": "Running late", "issue.resolved": "Problem cleared", "order.cancelled": "Cancelled",
-  "note.added": "Note", "media.added": "File added", "step.undone": "Undone", "order.restored": "Put back", "order.edited": "Delivery details changed" };
+  "note.added": "Note", "media.added": "File added", "step.undone": "Undone", "order.restored": "Put back", "order.edited": "Order details changed" };
 const STEPS = ["prep.started", "order.ready", "pickup.ready", "delivery.out", "delivery.completed", "pickup.collected", "delivery.failed", "delivery.delayed"];   // what Undo can take back
 const SRC = { shopify: "website", hana: "Hana", hana_mark: "marked in Hana, not verified", shopify_mark: "marked in Shopify, not verified", burq: "Burq", driver: "driver", staff: "staff" };
 const MSG = { confirm_phone: "We have your order", bloom_reveal: "Arrangement photo", on_its_way: "On its way", delivered: "Delivered", delivery_problem: "Delivery problem",
@@ -2350,7 +2350,7 @@ async function loadDetail() {
   // 059: its delivery details were changed in Bloom Desk: is that change still in force, and has Shopify got it?
   // 060: the same for its day (ed = the address change, edw = the day change)
   if ((d.events || []).some(e => e.type === "order.edited")) {
-    try { const r = await call("dash_edit_info", { p_order: d.id, p_all: true }) || {}; d.ed = r.to || null; d.edw = r.when || null; } catch (e) { d.ed = d.edw = null; }
+    try { const r = await call("dash_edit_info", { p_order: d.id, p_all: true }) || {}; d.ed = r.to || null; d.edw = r.when || null; d.edm = r.more || null; } catch (e) { d.ed = d.edw = d.edm = null; }
   }
   if (route.order === d.id) { detail = d; detail.readAt = Date.now(); detail.line = feedLine(d.id); }
 }
@@ -2572,6 +2572,14 @@ function drawDrawer() {
       cxAlso && el("small", { class: "cxsh" + (cxAlso[1] ? " bad" : "") }, cxAlso[0])),
     cxHere && B("Put it back", () => putBack(o), "s", { title: "Takes the cancellation back: the order returns to where it was." }));
   const cxBtn = o.status !== "cancelled" && B("Cancel order", () => cancelBox(o), "q s cx", { title: "Cancels this order in Bloom Desk. It asks first." });
+  // 061: the rest of the order can be edited (name, picture, link, items, card message, instructions, sympathy)
+  const emBtn = emCan(o) && B("Edit details", () => editMoreBox(o), "q s em", { title: "Change the arrangement's name, picture or link, the items, the card message or the instructions. It asks first." });
+  const emEdit = part => emCan(o) && B("Edit", () => editMoreBox(o, part), "s q", { title: "Change this. It asks first." });
+  const emHas = k => !!(o.edm && (o.edm.parts || []).includes(k));
+  const edmLine = o.edm && (o.edm.parts || []).length ? el("small", { class: "edsay", id: "edm-say" },
+    `Edited in Bloom Desk${o.edm.by ? " by " + o.edm.by : ""}, ${fmtStamp(o.edm.at)}: ${o.edm.parts.map(k => EM_PARTS[k] || k).join(", ")}. `,
+    el("span", { class: "bad" }, (o.source === "shopify" ? "Shopify" : "Hana") + " still has the old ones.")) : null;
+  const picEdit = emCan(o) && el("div", { class: "acts picacts" }, B("Change picture or link", () => editMoreBox(o, "image"), "s q", { title: "Pick one of the store's arrangements, or paste a picture address and a link. It asks first." }));
   const texts = !c || !c.phones.length || !open_(o) ? null : o.sms_updates ? el("div", { class: "acts" }, el("small", {}, "Order texts are on for this buyer."), B("They said no", () => act(o, "sms_no"), "q s"))
     : el("div", { class: "acts" }, el("small", {}, o.sms_asked ? "Buyer said no to texts." : "Ask: “May we text you updates about this order?”"), B("Said yes", () => act(o, "sms_yes"), "s"), !o.sms_asked && B("Said no", () => act(o, "sms_no"), "q s"));
   // The Burq courier's positions are kept (about every 20 seconds while it is on its way), so the route can be looked
@@ -2598,9 +2606,9 @@ function drawDrawer() {
   // put in the order (wire orders sometimes carry one), else a picture search for its name.
   const web = o.channel === "web", first = (x.items && x.items[0] && x.items[0].name) || o.arrangement || "flower arrangement";
   const sent = ([o.instructions, ...(x.items || []).map(it => it.name)].filter(Boolean).join(" ").match(/https:\/\/[^\s"'<>)]+/) || [])[0];
-  const picHref = web ? (safeUrl(x.product_url) ? x.product_url : "https://bloomingtreasure.com/search?q=" + encodeURIComponent(o.arrangement || ""))
+  const picHref = safeUrl(x.product_url) ? x.product_url : web ? "https://bloomingtreasure.com/search?q=" + encodeURIComponent(o.arrangement || "")
     : safeUrl(sent) ? sent : "https://www.google.com/search?tbm=isch&q=" + encodeURIComponent(first + (o.channel === "wire" && x.hana_type ? " " + x.hana_type.replace(/\s*order$/i, "") : ""));
-  const picTitle = web ? "Open this arrangement on the website" : sent ? "Open the link that came with this order" : "Search for pictures of this arrangement";
+  const picTitle = !web && safeUrl(x.product_url) ? "Open the link saved for this arrangement" : web ? "Open this arrangement on the website" : sent ? "Open the link that came with this order" : "Search for pictures of this arrangement";
   const picLink = { href: picHref, target: "_blank", rel: "noopener noreferrer", title: picTitle };
   const pic = safeUrl(o.image) ? el("a", { class: "pic", ...picLink }, el("img", { src: o.image + (o.image.includes("?") ? "&" : "?") + "width=900", alt: o.arrangement || "Arrangement" }))
     : el("a", { class: "pic none", ...picLink }, el("small", { class: "sub" }, web ? "This product has no picture on the website. Click to open it there."
@@ -2641,14 +2649,15 @@ function drawDrawer() {
           B("Delivery proof", () => upload("proof"), "s q"), B("Other", () => upload("other"), "s q")),
         (o.media_list.length || courierPics.length) ? el("small", { class: "sub" }, "Added the wrong one? Tap it, then Delete.") : null);
   if (secPhotos) secPhotos.classList.add("ph");
-  const secItems = S("items", "orders", "Items",
+  const secItems = S("items", "orders", ["Items ", emEdit("items")],
         el("div", { class: "items" }, (x.items || []).map(it => el("div", { class: "it" }, el("span", { class: "q" }, (Number(it.qty) || 1) + "×"), el("span", { class: "n" }, plain(it.name)), el("span", { class: "p" }, money(it.amount))))),
         kv([["Products", money(m.product)], ["Delivery", money(m.delivery)], ["Wire relay", money(m.relay)], ["Tax", money(m.tax)], ["Discount", m.discount && Number(m.discount) ? "-" + money(m.discount) : ""], ["Tip", money(m.tip)],
           np && ["Total when it came in", money(np.was)]]),
         el("div", { class: "total" }, el("span", {}, "Total"), el("b", {}, money(np ? np.now : o.total))),
         np && el("small", { class: "np" }, `The wire service changed the price to ${money(np.now)} on ${fmtStamp(np.at)}. It came in at ${money(np.was)}.`),
-        kv([["Paid by", x.payment], ["Coupon", x.coupon], ["Taken by", x.taken_by], ["Occasion", o.occasion]]));
-  const secCard = x.card ? S("card", "card", ["Card message ", B("Copy", () => copyText(x.card, "Card message"), "s q")], el("div", { class: "quote" }, x.card),
+        kv([["Paid by", x.payment], ["Coupon", x.coupon], ["Taken by", x.taken_by], ["Occasion", o.occasion]]), edmLine);
+  const secCard = x.card ? S("card", "card", ["Card message ", B("Copy", () => copyText(x.card, "Card message"), "s q"), " ", emEdit("card")], el("div", { class: "quote" }, x.card),
+        emHas("card") && el("small", { class: "edsay", id: "edm-card" }, el("span", { class: "bad" }, "Changed in Bloom Desk. Card Studio still has the old message: type the new one there when you write the card.")),
         el("div", { class: "acts" }, ON_SHOP_PC && B([icon("card", 15), " Write it in Card Studio"], () => openStudio("card", o.order), "s", { title: "Opens this card in Card Studio, ready to write on the right card." }),
           el("small", { class: "sub" }, x.card_written ? "Written by the pen " + fmtStamp(x.card_written) : "Not written yet"))) : null;
   const secBanner = x.banner ? S("banner", "ribbon", ["Banner ", x.banner.text && B("Copy", () => copyText(x.banner.text, "Banner wording"), "s q")],
@@ -2707,9 +2716,9 @@ function drawDrawer() {
         el("span", { class: "sub" }, [ordNo(o.order), dayLabel(o.due_date), o.due_window].filter(Boolean).join(" · "))),
       o.status !== "cancelled" && el("div", { class: "steps", title: ST[o.status] }, [0, 1, 2, 3, 4].map(i => el("span", { class: i <= rank ? "on" : "" }))),
       cxLine,
-      moves.length || cxBtn ? el("div", { class: "acts" }, moves, cxBtn) : null),
+      moves.length || cxBtn || emBtn ? el("div", { class: "acts" }, moves, emBtn, cxBtn) : null),
     el("div", { class: "body" },
-      el("div", { class: "pcol c1" }, pic, secTo, secPhotos, secMap),
+      el("div", { class: "pcol c1" }, pic, picEdit, secTo, secPhotos, secMap),
       el("div", { class: "pcol c2" }, secItems, secCard, secBanner, secDelivery),
       el("div", { class: "pcol c3" }, driverChatBox(o), o.channel === "wire" && o.source === "hana" && wireBox(o), secBuyer, secCame, secTrack, secNotes, secWho))));
   if (mapNode) drawMap(mapNode, [...(dest && path.length ? [{ ...dest, label: "Address", cls: "stop" }] : []),
@@ -2926,6 +2935,109 @@ function editWhenBox(o) {
     el("div", { class: "ewg" }, el("label", { class: "edl" }, el("span", {}, "Day"), day), el("label", { class: "edl" }, el("span", {}, "Time"), win)), chips, list, hint,
     el("div", { class: "acts" }, save, B("No, leave it", () => m.remove(), "q")));
   says();
+}
+
+// ------------------------------------------------------------------------- Edit the rest of an order (061)
+// Owner 2026-12-10: "i should be able to edit anything else, including the arrangement image or link". The
+// arrangement's name, picture and link, the items (name + how many), the card message, the instructions and the
+// sympathy mark. Bloom Desk keeps them by itself: Shopify and Hana are not told. Money is not edited here.
+// The picture has to be one from the shop's website (it is shown to the customer too); the link may be any https page.
+const EM_PARTS = { name: "arrangement name", image: "picture", link: "link", items: "items", card: "card message", instr: "instructions", tone: "sympathy mark" };
+const emCan = o => o.status !== "cancelled";
+const emPicOk = u => u.length <= 500 && /^https:\/\/(cdn\.shopify\.com|bloomingtreasure\.com|www\.bloomingtreasure\.com)\/[^\s"'<>\\]+$/.test(u);
+const emLinkOk = u => u.length <= 500 && /^https:\/\/[^\s"'<>\\]{4,}$/.test(u);
+function moreSays(o, ch) {      // [sentence, is a warning]; ch = the parts that are changed
+  const src = o.source === "shopify" ? "Shopify" : "Hana", seen = ["name", "image", "items"].filter(k => k in ch).map(k => EM_PARTS[k]);
+  return [
+    ["Bloom Desk, the prep sheet and the driver app show the new details at once.", false],
+    o.customer ? ["The buyer is not messaged." + (seen.length ? ` Their tracking page and later emails show the new ${seen.join(", ")}.` : ""), false] : null,
+    [`${src} is not changed from here: it keeps what it has.` + (o.channel === "wire" ? " The wire service is not told." : ""), true],
+    "items" in ch ? [`Prices and the total stay as they are. A different price is charged or refunded in ${src}.`, true] : null,
+    "card" in ch ? ["Card Studio still has the old card message: type the new one there when you write the card.", true] : null,
+    "tone" in ch ? [ch.tone === "quiet" ? "Sympathy: messages use plain wording, and no review reminder or review text is sent." : "No longer marked sympathy: messages use the usual wording.", false] : null].filter(Boolean);
+}
+function editMoreBox(o, focus) {
+  const x = o.detail || {}, one = v => String(v || "").trim().replace(/\s+/g, " "), lines = v => String(v || "").replace(/\r/g, "").trim();
+  const was = { name: one(o.arrangement), image: String(o.image || "").trim(), link: String(x.product_url || "").trim(), card: lines(x.card), instr: lines(o.instructions), tone: o.tone === "quiet" ? "quiet" : "warm",
+    items: (Array.isArray(x.items) ? x.items : []).map(it => ({ name: one(it.name), qty: Number(it.qty) || 1, amount: it.amount })) };
+  const f = Object.assign({}, was, { items: was.items.map(it => Object.assign({}, it)) });
+  const itemKey = xs => JSON.stringify(xs.filter(it => one(it.name)).map(it => [one(it.name), Number(it.qty) || 0]));
+  const changes = () => { const s = {};
+    if (one(f.name) !== was.name) s.name = one(f.name);
+    if (f.image.trim() !== was.image) s.image = f.image.trim();
+    if (f.link.trim() !== was.link) s.link = f.link.trim();
+    if (itemKey(f.items) !== itemKey(was.items)) s.items = f.items.filter(it => one(it.name)).map(it => { const r = { name: one(it.name), qty: Number(it.qty) || 0 }; if (it.amount != null && it.amount !== "") r.amount = it.amount; return r; });
+    if (lines(f.card) !== was.card) s.card = lines(f.card);
+    if (lines(f.instr) !== was.instr) s.instr = lines(f.instr);
+    if (f.tone !== was.tone) s.tone = f.tone;
+    return s; };
+  const wrong = () => !one(f.name) ? "The arrangement needs a name."
+    : f.image.trim() && !emPicOk(f.image.trim()) ? "The picture has to be one from bloomingtreasure.com: pick an arrangement above, or paste a picture's address from the website."
+    : f.link.trim() && !emLinkOk(f.link.trim()) ? "The link has to start with https://"
+    : f.items.some(it => one(it.name) && !(it.qty >= 1 && it.qty <= 99)) ? "How many of each item has to be 1 to 99."
+    : lines(f.card).length > 1500 ? "The card message is too long." : lines(f.instr).length > 1000 ? "The instructions are too long." : "";
+  const list = el("ul", { class: "cxlist" }), hint = el("small", { class: "sub", id: "em-hint" });
+  const says = () => { const s = changes(), n = Object.keys(s).length, w = wrong();
+    list.replaceChildren(...moreSays(o, s).map(([t, bad]) => el("li", { class: bad ? "bad" : "" }, t)));
+    hint.textContent = !n ? "Nothing is changed yet." : w; hint.className = "sub" + (n && w ? " bad" : ""); save.disabled = !n || !!w; };
+  // the arrangement: its name (typing lists the store's arrangements; picking one fills name, picture and link)
+  const sugg = el("div", { class: "sugg", role: "listbox", "aria-label": "Arrangements from the store" }), thumbBox = el("div", { class: "emthumb" });
+  const drawPic = () => { const u = f.image.trim(), ok = u && emPicOk(u);
+    thumbBox.replaceChildren(ok ? el("img", { src: u + (u.includes("?") ? "&" : "?") + "width=240", alt: "" }) : el("small", {}, u ? "Not from the shop's website" : "No picture"));
+    rm.hidden = !u; };
+  const pickArr = p => { sugg.hidden = true; f.name = p.t; name.value = p.t;
+    if (!p.plain) { const pic = String(p.i || "").replace(/[?&]width=\d+$/, ""); if (pic && emPicOk(pic)) { f.image = pic; image.value = pic; }
+      if (p.h) { f.link = "https://bloomingtreasure.com/products/" + p.h; link.value = f.link; } }
+    drawPic(); says(); };
+  const openSugg = () => { const found = catFind(f.name); if (!found.length) { sugg.hidden = true; return; }
+    sugg.replaceChildren(...found.map(p => el("button", { type: "button", class: "sopt", role: "option", onpointerdown: e => e.preventDefault(), onclick: () => pickArr(p) },
+      p.i ? el("img", { src: p.i, alt: "", width: 40, height: 40, loading: "lazy" }) : el("span", { class: "noimg" }), el("span", { class: "grow" }, p.t))));
+    sugg.hidden = false; };
+  const name = el("input", { class: "in", id: "em-name", value: f.name, maxlength: 120, autocomplete: "off", "aria-label": "Arrangement name", placeholder: "Type 3 letters to find one of the store's arrangements",
+    oninput: e => { f.name = e.target.value; openSugg(); says(); }, onblur: () => setTimeout(() => { sugg.hidden = true; }, 160) });
+  const image = el("input", { class: "in", id: "em-image", value: f.image, maxlength: 500, autocomplete: "off", inputmode: "url", "aria-label": "Picture address", placeholder: "Picture address from bloomingtreasure.com",
+    oninput: e => { f.image = e.target.value; drawPic(); says(); } });
+  const rm = B("Remove picture", () => { f.image = ""; image.value = ""; drawPic(); says(); }, "s q");
+  const link = el("input", { class: "in", id: "em-link", value: f.link, maxlength: 500, autocomplete: "off", inputmode: "url", "aria-label": "Link to the arrangement", placeholder: "https://…", oninput: e => { f.link = e.target.value; says(); } });
+  // the items: how many + name (prices stay as they came)
+  const itemsBox = el("div", { class: "emitems", id: "em-items" });
+  const drawItems = () => itemsBox.replaceChildren(...f.items.map((it, i) => el("div", { class: "emit" },
+      el("span", { class: "emq" }, el("button", { type: "button", "aria-label": "One less of item " + (i + 1), onclick: () => { it.qty = Math.max(1, (Number(it.qty) || 1) - 1); drawItems(); says(); } }, "\u2212"), el("b", {}, String(it.qty)),
+        el("button", { type: "button", "aria-label": "One more of item " + (i + 1), onclick: () => { it.qty = Math.min(99, (Number(it.qty) || 1) + 1); drawItems(); says(); } }, "+")),
+      el("input", { class: "in", value: it.name, maxlength: 120, "aria-label": "Item " + (i + 1), placeholder: "Item", oninput: e => { it.name = e.target.value; says(); } }),
+      el("button", { type: "button", class: "emx", "aria-label": "Remove item " + (i + 1), onclick: () => { f.items.splice(i, 1); drawItems(); says(); } }, "\u2715"))),
+    B("+ Add an item", () => { f.items.push({ name: "", qty: 1 }); drawItems(); const ins = itemsBox.querySelectorAll("input"); ins[ins.length - 1].focus(); }, "s q", { id: "em-add" }));
+  const card = el("textarea", { class: "in", id: "em-card", rows: 4, maxlength: 1500, "aria-label": "Card message", placeholder: "No card message", oninput: e => { f.card = e.target.value; says(); } }, f.card);
+  const instr = el("textarea", { class: "in", id: "em-instr", rows: 3, maxlength: 1000, "aria-label": "Instructions", placeholder: "No instructions", oninput: e => { f.instr = e.target.value; says(); } }, f.instr);
+  const tone = el("input", { type: "checkbox", id: "em-tone", onchange: e => { f.tone = e.target.checked ? "quiet" : "warm"; says(); } });
+  tone.checked = f.tone === "quiet";
+  const save = B("Save the changes", async () => {
+    const s = changes();
+    if (busy || wrong() || !Object.keys(s).length) return;
+    busy = true; save.disabled = true;
+    try {
+      await call("dash_order_more", { p_order: o.id, p_set: s });
+      m.remove();
+      await Promise.all([refresh(), route.order && loadDetail()]);
+      if (detail) detail.line = feedLine(detail.id);
+      toast(`Changed: ${label(o)} (${Object.keys(s).map(k => EM_PARTS[k]).join(", ")}).` + ("card" in s ? " Card Studio still has the old card message." : ""));
+    }
+    catch (e) { toast("Not changed: " + e.message, true); save.disabled = false; }
+    finally { busy = false; show(); }
+  }, "p", { disabled: true, id: "em-save" });
+  const lab = (text, ...kids) => el("label", { class: "edl" }, el("span", {}, text), kids);
+  const m = modal("Edit this order", el("p", { class: "cxwho" }, el("b", {}, label(o))),
+    el("div", { class: "emg" },
+      el("div", { class: "edl edw" }, el("span", {}, "Arrangement"), name, sugg),
+      el("div", { class: "edl" }, el("span", {}, "Picture (the customer sees it too)"), el("div", { class: "empic" }, thumbBox, el("div", { class: "grow" }, image, rm))),
+      lab("Link (opens when the picture is clicked; staff only)", link),
+      el("div", { class: "edl" }, el("span", {}, "Items"), itemsBox),
+      lab("Card message", card), lab(o.fulfil === "pickup" ? "Instructions" : "Delivery instructions", instr),
+      el("label", { class: "cxtick" }, tone, el("span", {}, "Sympathy order"))),
+    list, hint, el("div", { class: "acts" }, save, B("No, leave it", () => m.remove(), "q")));
+  m.classList.add("mwide"); sugg.hidden = true; drawItems(); drawPic(); says(); catLoad();
+  const go = focus && m.querySelector("#em-" + focus);
+  if (go) { go.scrollIntoView({ block: "center" }); if (go.matches("input,textarea")) go.focus({ preventScroll: true }); }
 }
 
 const CAME_PICK = [["", ""], ["gads", "Google Ads"], ["google", "Google search"], ["gbp", "Google Maps / Business listing"], ["ai", "ChatGPT / AI"], ["social", "Instagram / Facebook"],

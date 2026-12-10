@@ -1012,6 +1012,28 @@ body.prodfull .pit{font-size:1.4rem}body.prodfull .ppic{width:200px;height:200px
 .edl .in{width:100%;min-width:0}
 .edw{position:relative}
 .ewg{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+/* 061: the "Edit this order" box */
+.modal.mwide>div{width:min(600px,100%)}
+.emg{display:flex;flex-direction:column;gap:10px}
+.emg .edl{grid-column:auto}
+.emg textarea.in{width:100%;resize:vertical}
+.empic{display:flex;gap:10px;align-items:flex-start}
+.empic .grow{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+.emthumb{width:76px;height:76px;flex:none;border:1px solid var(--line);border-radius:10px;overflow:hidden;display:flex;align-items:center;justify-content:center;text-align:center;background:var(--cream)}
+.emthumb img{width:100%;height:100%;object-fit:cover;display:block}
+.emthumb small{font-size:.7rem;font-weight:500;padding:4px;color:var(--mute)}
+.emitems{display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+.emit{display:flex;gap:8px;align-items:center;width:100%}
+.emit .in{flex:1;min-width:0}
+.emq{display:inline-flex;align-items:center;gap:6px;flex:none;color:var(--ink)}
+.emq b{min-width:1.5em;text-align:center}
+.emq button,.emx{width:38px;height:38px;border-radius:50%;border:1px solid var(--line);background:#fff;font-size:1.05rem;line-height:1;cursor:pointer;flex:none;color:var(--ink);padding:0}
+.emq button:hover,.emx:hover{border-color:var(--green)}
+#em-hint.bad{color:var(--bad);font-weight:600}
+.btn.em{margin-left:auto}.btn.em+.btn.cx{margin-left:0}
+.picacts{margin-top:-4px}
+@media (max-width:860px),(pointer:coarse){.emq button,.emx{width:44px;height:44px}}
+@media (max-width:480px){.emit{flex-wrap:wrap}.emit .in{order:-1;flex-basis:100%}.emx{margin-left:auto}}
 .ewg .edl{grid-column:auto}
 #ew-hint.bad{color:var(--bad);font-weight:600}
 @media (max-width:480px){.ewg{grid-template-columns:1fr}}
