@@ -2391,11 +2391,14 @@ function wirePick(kind, o, amount, text) {
 // Hana sends some names with web codes in them ("baby&apos;s breath"): shown as plain text.
 const plain = s => String(s == null ? "" : s).replace(/&apos;|&#0*39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
 function wirePrice(o) {
-  if (o.channel !== "wire" || wire.id !== o.id || !wire.data) return null;
-  const hit = (wire.data.msgs || []).filter(m => m.dir === "in").map(m => ({ m, x: /new\s+price\s*:?\s*\$?\s*([\d,]+(?:\.\d{1,2})?)/i.exec(m.body || "") })).filter(y => y.x).pop();
-  if (!hit) return null;
-  const now = Number(hit.x[1].replace(/,/g, "")), was = Number(o.total) || 0;
-  return now > 0 && Math.abs(now - was) > 0.004 ? { now, was, at: hit.m.at } : null;
+  if (o.channel !== "wire") return null;
+  const hit = wire.id === o.id && wire.data ? (wire.data.msgs || []).filter(m => m.dir === "in").map(m => ({ m, x: /new\s+price\s*:?\s*\$?\s*([\d,]+(?:\.\d{1,2})?)/i.exec(m.body || "") })).filter(y => y.x).pop() : null;
+  const said = hit ? Number(hit.x[1].replace(/,/g, "")) : 0, tot = Number(o.total) || 0;
+  // 062: the database puts the wire service's new price on the order itself (so "Sold today", the lists and Reports
+  // count it); the price the order came in at stays in the order's own money figures.
+  const first = Number(((o.detail || {}).money || {}).total) || 0;
+  if (first > 0 && Math.abs(tot - first) > 0.004 && (!said || Math.abs(said - tot) < 0.005)) return { now: tot, was: first, at: hit ? hit.m.at : null };
+  return said > 0 && Math.abs(said - tot) > 0.004 ? { now: said, was: tot, at: hit.m.at } : null;
 }
 function wireCheck(o, d, np) {
   if (d.keep_pct == null) return null;
@@ -2654,7 +2657,7 @@ function drawDrawer() {
         kv([["Products", money(m.product)], ["Delivery", money(m.delivery)], ["Wire relay", money(m.relay)], ["Tax", money(m.tax)], ["Discount", m.discount && Number(m.discount) ? "-" + money(m.discount) : ""], ["Tip", money(m.tip)],
           np && ["Total when it came in", money(np.was)]]),
         el("div", { class: "total" }, el("span", {}, "Total"), el("b", {}, money(np ? np.now : o.total))),
-        np && el("small", { class: "np" }, `The wire service changed the price to ${money(np.now)} on ${fmtStamp(np.at)}. It came in at ${money(np.was)}.`),
+        np && el("small", { class: "np" }, `The wire service changed the price to ${money(np.now)}${np.at ? " on " + fmtStamp(np.at) : ""}. It came in at ${money(np.was)}.`),
         kv([["Paid by", x.payment], ["Coupon", x.coupon], ["Taken by", x.taken_by], ["Occasion", o.occasion]]), edmLine);
   const secCard = x.card ? S("card", "card", ["Card message ", B("Copy", () => copyText(x.card, "Card message"), "s q"), " ", emEdit("card")], el("div", { class: "quote" }, x.card),
         emHas("card") && el("small", { class: "edsay", id: "edm-card" }, el("span", { class: "bad" }, "Changed in Bloom Desk. Card Studio still has the old message: type the new one there when you write the card.")),
