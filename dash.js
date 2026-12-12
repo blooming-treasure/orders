@@ -2675,9 +2675,9 @@ function drawDrawer() {
           r.phone && el("a", { class: "btn s q", href: "tel:" + r.phone }, icon("phone", 15), " " + phoneNice(r.phone)), B("Copy address", () => copyText(addr, "Address"), "s q"),
           edCan(o) && B("Change address", () => editToBox(o), "s q", { title: "Change who it is for, their phone or the delivery address. It asks first." }), dayBtn), edLine, edwLine]
           : [el("small", {}, "No address on this order."), dayBtn && el("div", { class: "acts" }, dayBtn), edwLine],
-        o.instructions && el("div", { class: "quote" }, o.instructions), o.addr_note && el("small", { class: "sub" }, "Driver's note for this address: " + o.addr_note), extras)
+        o.instructions && el("small", { class: "sub ilbl" }, "Delivery instructions"), o.instructions && el("div", { class: "quote" }, o.instructions), o.addr_note && el("small", { class: "sub" }, "Driver's note for this address: " + o.addr_note), extras)
     : o.fulfil === "pickup" ? S("to", "pin", "Pickup", el("b", { class: "big" }, dayLabel(o.due_date) + (o.due_window ? " · " + o.due_window : "")), dayBtn && el("div", { class: "acts" }, dayBtn), edwLine,
-        o.instructions && el("div", { class: "quote" }, o.instructions), extras) : null;
+        o.instructions && el("small", { class: "sub ilbl" }, "Instructions"), o.instructions && el("div", { class: "quote" }, o.instructions), extras) : null;
   const secPhotos = S("ph", "camera", "Photos and videos", o.media_list.length || mine.length || courierPics.length ? el("div", { class: "tiles" }, o.media_list.map(f => mediaTile(f, delMedia, showMedia)), mine.map(sendingTile), courierPics.map(courierTile)) : el("small", { class: "sub" }, "Nothing added yet."), drawer.bar,
         el("div", { class: "acts" }, B([icon("camera", 15), " Arrangement photo"], () => upload("bloom"), "s", { title: "The buyer sees this on the tracking page, and it marks the order ready." }),
           B("Delivery proof", () => upload("proof"), "s q"), B("Other", () => upload("other"), "s q")),

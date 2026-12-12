@@ -181,6 +181,7 @@ a.nav{text-decoration:none}
 .tile .tag.proof{background:var(--blue-bg);color:var(--blue)}.tile .tag.other{background:#E7ECE9;color:#33423B}
 .tile .badge{position:absolute;right:5px;top:5px;background:rgba(13,27,20,.78);color:#fff;border-radius:999px;font-size:.74rem;padding:2px 7px;display:flex;align-items:center}
 .bar2{height:6px;border-radius:3px;background:var(--line);overflow:hidden}.bar2 i{display:block;height:100%;background:var(--green);width:0}
+.ilbl{display:block;font-weight:700;text-transform:uppercase;letter-spacing:.04em;font-size:.76rem;margin:10px 0 -2px}
 .tile.sending{cursor:default}.tile.sending img{opacity:.6}.tile.sending .tag{bottom:14px}
 .tile.sending .bar2{position:absolute;left:5px;right:5px;bottom:5px;height:4px;background:rgba(255,255,255,.75)}.tile.sending .bar2 i{transition:width .15s linear}
 .map{height:300px;border-radius:var(--r);overflow:hidden;border:1px solid var(--line);background:#EEF2EF}
