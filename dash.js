@@ -2340,6 +2340,39 @@ function burqLine(o, compact) {
 
 // ------------------------------------------------------------------------------------------ the order panel
 const feedLine = id => JSON.stringify((home && home.orders.find(o => o.id === id)) || null);
+// ---- Adding photos fast (owner 2026-12-12: an arrangement photo took about 5 seconds from an iPhone).
+// A picked photo shows in the popup at once (tile "Sending…") and is sent in the background, three at a time
+// (a video goes alone). When the database has filed it, the tile becomes the real one from the picture already on
+// this device; the order and the board are re-read afterwards without anybody waiting for them.
+const sending = [];
+let sendSeq = 0;
+function sendingTile(it) {
+  it.bar = el("i", { style: `width:${Math.round((it.pct || 0) * 100)}%` });
+  return el("div", { class: "tile sending", role: "status", "aria-label": it.video ? "Sending this video" : "Sending this photo" },
+    it.url ? el("img", { src: it.url, alt: "" }) : null,
+    el("span", { class: "tag " + it.kind }, it.kind === "bloom" ? "Arrangement" : it.kind === "proof" ? "Proof" : "Other"),
+    el("span", { class: "badge" }, "Sending…"), el("div", { class: "bar2" }, it.bar));
+}
+async function sendFiles(orderId, files, kind) {
+  const items = files.map(f => ({ n: ++sendSeq, order: orderId, kind, f, video: (f.type || "").startsWith("video/"), url: "", pct: 0, bar: null }));
+  const open = () => route.order === orderId && detail && detail.id === orderId, redraw = () => { if (open()) drawer(); };
+  sending.push(...items); redraw();
+  let next = 0, ok = 0;
+  const one = async it => {
+    try {
+      const list = await uploadMedia(orderId, it.f, kind, "", p => { it.pct = p; if (it.bar) it.bar.style.width = Math.round(p * 100) + "%"; }, u => { it.url = u; redraw(); });
+      ok++;
+      // answers can come back out of turn when several go at once: never swap a fuller list for an older one
+      if (detail && detail.id === orderId && Array.isArray(list) && list.length >= (detail.media_list || []).length) detail.media_list = list;
+    } catch (e) { toast(`${it.f.name || "File"}: ${e.message}`, true); }
+    sending.splice(sending.indexOf(it), 1); redraw();
+  };
+  const lane = async () => { while (next < items.length) await one(items[next++]); };
+  await Promise.all(Array.from({ length: items.some(x => x.video) ? 1 : Math.min(3, items.length) }, lane));
+  if (!ok) return;
+  toast(ok > 1 ? `${ok} files added` : "File added");
+  Promise.all([open() ? loadDetail() : null, refresh()]).then(show).catch(() => {});      // status, history, the board: in the background
+}
 async function loadDetail() {
   if (!route.order) return;
   const d = await call("dash_order", { p_order: route.order });
@@ -2541,10 +2574,8 @@ function drawDrawer() {
     try { o.media_list = await rpc("dash_media_show", { p_id: f.id, p_show: on }); drawer(); toast(on ? "The customer can see this photo now" : "Hidden from the customer"); return true; }
     catch (e) { toast(e.message, true); return false; }
   };
-  const upload = kind => { pick.onchange = async () => { const files = [...pick.files]; pick.value = "";
-    for (const [i, f] of files.entries()) { try { await uploadMedia(o.id, f, kind, "", p => drawer.bar.replaceChildren(el("small", {}, `Sending ${i + 1} of ${files.length}…`), el("div", { class: "bar2" }, el("i", { style: `width:${Math.round(p * 100)}%` })))); }
-      catch (e) { toast(`${f.name}: ${e.message}`, true); } }
-    drawer.bar.replaceChildren(); await Promise.all([loadDetail(), refresh()]); show(); toast(files.length > 1 ? `${files.length} files added` : "File added"); }; pick.click(); };
+  const upload = kind => { pick.onchange = () => { const files = [...pick.files]; pick.value = ""; if (files.length) sendFiles(o.id, files, kind); }; pick.click(); };
+  const mine = sending.filter(x => x.order === o.id);       // photos picked a moment ago that are still on their way
   const last = o.events.filter(e => STEPS.includes(e.type) || e.type === "step.undone").pop();     // the newest step, or the undo that took it back
   const moves = [step && B(step[0], () => act(o, step[1]), "p"),
     o.status === "received" && B(o.fulfil === "pickup" ? "Ready for pickup" : "Ready", () => act(o, "ready")),
@@ -2647,7 +2678,7 @@ function drawDrawer() {
         o.instructions && el("div", { class: "quote" }, o.instructions), o.addr_note && el("small", { class: "sub" }, "Driver's note for this address: " + o.addr_note), extras)
     : o.fulfil === "pickup" ? S("to", "pin", "Pickup", el("b", { class: "big" }, dayLabel(o.due_date) + (o.due_window ? " · " + o.due_window : "")), dayBtn && el("div", { class: "acts" }, dayBtn), edwLine,
         o.instructions && el("div", { class: "quote" }, o.instructions), extras) : null;
-  const secPhotos = S("ph", "camera", "Photos and videos", o.media_list.length || courierPics.length ? el("div", { class: "tiles" }, o.media_list.map(f => mediaTile(f, delMedia, showMedia)), courierPics.map(courierTile)) : el("small", { class: "sub" }, "Nothing added yet."), drawer.bar,
+  const secPhotos = S("ph", "camera", "Photos and videos", o.media_list.length || mine.length || courierPics.length ? el("div", { class: "tiles" }, o.media_list.map(f => mediaTile(f, delMedia, showMedia)), mine.map(sendingTile), courierPics.map(courierTile)) : el("small", { class: "sub" }, "Nothing added yet."), drawer.bar,
         el("div", { class: "acts" }, B([icon("camera", 15), " Arrangement photo"], () => upload("bloom"), "s", { title: "The buyer sees this on the tracking page, and it marks the order ready." }),
           B("Delivery proof", () => upload("proof"), "s q"), B("Other", () => upload("other"), "s q")),
         (o.media_list.length || courierPics.length) ? el("small", { class: "sub" }, "Added the wrong one? Tap it, then Delete.") : null);
@@ -3594,6 +3625,7 @@ const appFiles = () => [location.pathname, ...[...document.querySelectorAll("scr
 async function refreshApp() {
   const typing = route.view === "neworder" && N.f && !N.cur && (N.f.first_name.trim() || N.f.items.some(i => i.name.trim()));
   if (typing && !await ask("Refresh now?\n\nThe order you are typing has not been saved and will be cleared.", "Refresh")) return;
+  if (sending.length) { toast("A photo is still being sent. Try again in a moment."); return; }
   const b = document.getElementById("refresh");
   if (b) { b.disabled = true; b.classList.add("spin"); }
   try { await Promise.all(appFiles().map(u => fetch(u, { cache: "reload" }))); } catch (e) { /* offline: a plain reload is all that can be done */ }
