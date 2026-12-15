@@ -74,20 +74,23 @@ const ON_SHOP_PC = ["localhost", "127.0.0.1"].includes(location.hostname);
 // studio's own page in a frame that is kept alive once loaded. `own` = the old way, the studio's separate window.
 const studio = { box: null, frames: {}, app: "" };
 function hideStudio() { if (studio.box) studio.box.hidden = true; studio.app = ""; document.body.classList.remove("studio-on"); for (const b of document.querySelectorAll(".nav[data-s]")) b.removeAttribute("aria-current"); }
-async function openStudio(app, find, own) {
-  const [name, url] = STUDIOS[app], link = url + (find ? "#find=" + encodeURIComponent(find) : "");
+// `card` = {m: message, to, day, ch: changed here}: Card Studio reads Shopify / Hana by itself, so a message added or
+// changed in Bloom Desk travels with the order.
+async function openStudio(app, find, own, card) {
+  const more = find && card ? "&card=" + encodeURIComponent(JSON.stringify(card)) : "";
+  const [name, url] = STUDIOS[app], link = url + (find ? "#find=" + encodeURIComponent(find) + more : "");
   if (!ON_SHOP_PC) { toast(name + " runs on the shop PC. Open the Orders tool there."); return; }
   if (!own) {
     let j;
     try { j = await (await fetch("/api/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ app, embed: true }) })).json(); }
-    catch (e) { return openStudio(app, find, true); }       // an older local server: fall back to the separate window
+    catch (e) { return openStudio(app, find, true, card); }       // an older local server: fall back to the separate window
     if (!j.ok) return toast(j.why || name + " could not be opened.", true);
     if (!studio.box) document.body.append(studio.box = el("div", { id: "studio", hidden: true },
       el("div", { class: "stbar" }, el("button", { class: "btn s", type: "button", onclick: hideStudio }, icon("back", 15), " Back to orders"), studio.title = el("b", {}),
         el("div", { class: "grow" }), el("button", { class: "btn s q", type: "button", onclick: () => openStudio(studio.app, "", true) }, "Open in its own window")),
       studio.hold = el("div", { class: "sframes" })));
     // a new address with the order in it: the studio's page reads "#find=" when it loads and whenever it changes
-    const src = url + (find ? "#find=" + encodeURIComponent(find) + "&t=" + Date.now() : "");
+    const src = url + (find ? "#find=" + encodeURIComponent(find) + more + "&t=" + Date.now() : "");
     let f = studio.frames[app];
     if (!f) studio.hold.append(f = studio.frames[app] = el("iframe", { src, title: name, allow: "clipboard-write" }));
     else if (find) f.src = src;
@@ -2691,9 +2694,11 @@ function drawDrawer() {
         np && el("small", { class: "np" }, `The wire service changed the price to ${money(np.now)}${np.at ? " on " + fmtStamp(np.at) : ""}. It came in at ${money(np.was)}.`),
         kv([["Paid by", x.payment], ["Coupon", x.coupon], ["Taken by", x.taken_by], ["Occasion", o.occasion]]), edmLine);
   const secCard = x.card ? S("card", "card", ["Card message ", B("Copy", () => copyText(x.card, "Card message"), "s q"), " ", emEdit("card")], el("div", { class: "quote" }, x.card),
-        emHas("card") && el("small", { class: "edsay", id: "edm-card" }, el("span", { class: "bad" }, "Changed in Bloom Desk. Card Studio still has the old message: type the new one there when you write the card.")),
-        el("div", { class: "acts" }, ON_SHOP_PC && B([icon("card", 15), " Write it in Card Studio"], () => openStudio("card", o.order), "s", { title: "Opens this card in Card Studio, ready to write on the right card." }),
-          el("small", { class: "sub" }, x.card_written ? "Written by the pen " + fmtStamp(x.card_written) : "Not written yet"))) : null;
+        emHas("card") && el("small", { class: "edsay", id: "edm-card" }, el("span", { class: "bad" }, "Added or changed in Bloom Desk. To write it, use “Write it in Card Studio” on the shop PC: that hands this message over. Card Studio's own list does not have it until then.")),
+        el("div", { class: "acts" }, ON_SHOP_PC && B([icon("card", 15), " Write it in Card Studio"], () => openStudio("card", o.order, false, { m: x.card, to: ((o.recipient || {}).name || o.for || ""), day: o.due_date || "", ch: emHas("card") }), "s", { title: "Opens this card in Card Studio, ready to write on the right card." }),
+          el("small", { class: "sub" }, x.card_written ? "Written by the pen " + fmtStamp(x.card_written) : "Not written yet")))
+    : open_(o) ? S("card", "card", "Card message", el("small", { class: "sub" }, "This order came without a card message."),
+        el("div", { class: "acts" }, B("+ Add a card message", () => editMoreBox(o, "card"), "s", { id: "add-card", title: "Type the message here. It asks before it saves." }))) : null;
   const secBanner = x.banner ? S("banner", "ribbon", ["Banner ", x.banner.text && B("Copy", () => copyText(x.banner.text, "Banner wording"), "s q")],
         x.banner.text ? el("div", { class: "quote" }, x.banner.text) : el("small", { class: "sub" }, "The wording was not found by itself: Ribbon Studio shows the order's notes to pick it from."),
         x.banner.style && el("small", { class: "sub" }, x.banner.style),
@@ -2987,7 +2992,7 @@ function moreSays(o, ch) {      // [sentence, is a warning]; ch = the parts that
     o.customer ? ["The buyer is not messaged." + (seen.length ? ` Their tracking page and later emails show the new ${seen.join(", ")}.` : ""), false] : null,
     [`${src} is not changed from here: it keeps what it has.` + (o.channel === "wire" ? " The wire service is not told." : ""), true],
     "items" in ch ? [`Prices and the total stay as they are. A different price is charged or refunded in ${src}.`, true] : null,
-    "card" in ch ? ["Card Studio still has the old card message: type the new one there when you write the card.", true] : null,
+    "card" in ch ? ["To write the card, press “Write it in Card Studio” on this order afterwards (shop PC). Card Studio's own list does not have this message until then.", true] : null,
     "tone" in ch ? [ch.tone === "quiet" ? "Sympathy: messages use plain wording, and no review reminder or review text is sent." : "No longer marked sympathy: messages use the usual wording.", false] : null].filter(Boolean);
 }
 function editMoreBox(o, focus) {
@@ -3054,7 +3059,7 @@ function editMoreBox(o, focus) {
       m.remove();
       await Promise.all([refresh(), route.order && loadDetail()]);
       if (detail) detail.line = feedLine(detail.id);
-      toast(`Changed: ${label(o)} (${Object.keys(s).map(k => EM_PARTS[k]).join(", ")}).` + ("card" in s ? " Card Studio still has the old card message." : ""));
+      toast(`Changed: ${label(o)} (${Object.keys(s).map(k => EM_PARTS[k]).join(", ")}).` + ("card" in s ? " To write it: Write it in Card Studio, on the order." : ""));
     }
     catch (e) { toast("Not changed: " + e.message, true); save.disabled = false; }
     finally { busy = false; show(); }
