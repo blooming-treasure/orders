@@ -259,20 +259,31 @@ function gate(state) {
   const msg = { none: ["Sign in", "Type the access code the owner gave you. It works once; after that this device stays signed in."],
     pending: ["This device is waiting for approval", `Ask the owner to approve “${deviceLabel()}” under Team in the dashboard. This page will open by itself once approved.`],
     blocked: ["This device has been blocked", "Ask the owner if you think this is a mistake."],
-    gone: ["This sign-in is no longer active", "Ask the owner for a new access code and type it here."], offline: ["Can't reach the order system", "Checking again every few seconds…"] }[state];
+    gone: ["This sign-in is no longer active", "Ask the owner for a new access code and type it here."], offline: ["Can't reach the order system", "Trying again by itself every few seconds. If this keeps coming back and a VPN is on, switch the VPN off or try mobile data."] }[state];
   app.replaceChildren(el("div", { class: "gate" }, el("h1", {}, msg[0]), el("p", { class: "sub" }, msg[1]),
     (state === "none" || state === "gone") && codeBox(r => r.role === "driver" ? location.replace(ON_SHOP_PC ? "driver.html" : PUBLIC.driver) : start()),
     (state === "none" || state === "gone") && el("small", { class: "sub" }, "The owner makes a code under Team. A personal link still works too: just open it."),
-    state === "pending" || state === "blocked" ? el("button", { class: "btn q", type: "button", onclick: signOut }, "Sign in as someone else") : null));
-  if (state === "pending" || state === "offline") gate.t = setInterval(async () => { if (await hello() === "approved") { clearInterval(gate.t); start(); } }, 8000);
+    state === "pending" || state === "blocked" ? el("button", { class: "btn q", type: "button", onclick: signOut }, "Sign in as someone else") : null,
+    state === "offline" && el("button", { class: "btn p", type: "button", id: "try-now", onclick: e => { e.target.disabled = true; e.target.textContent = "Trying…"; start(); } }, "Try now")));
+  if (state === "pending") gate.t = setInterval(async () => { if (await hello() === "approved") { clearInterval(gate.t); start(); } }, 8000);
+  gate.off = state === "offline"; if (gate.off) gate.t = setTimeout(start, 3000);      // clearInterval clears a timeout too
 }
+addEventListener("online", () => { if (gate.off) start(); });
+document.addEventListener("visibilitychange", () => { if (gate.off && document.visibilityState === "visible") start(); });
 async function start() {
+  if (start.on) return; start.on = true; clearInterval(gate.t);      // one try at a time
+  try { await begin(); } finally { start.on = false; }
+}
+async function begin() {
   if (!readLink(false)) return gate("none");
   // The orders are asked for at the same moment as the sign-in check: one wait instead of two. On a device that is
   // not approved (or brand new) the early answer is just an error; it is thrown away and nothing is shown.
   const early = Promise.all([rpc("dash_home"), rpc("dash_chats").catch(() => null)]).catch(() => null);
-  const s = await hello();
+  // The orders only ever come to an approved device, so when they arrive first (or the sign-in check gets lost) they
+  // are proof enough. Not while a link is waiting to be judged: hello() decides about those.
+  const s = auth.link ? await hello() : await Promise.race([hello(), early.then(g => g ? (auth.name = g[0].me.name, auth.role = g[0].me.role, "approved") : new Promise(() => {}))]);
   if (s !== "approved") return gate(s);
+  gate.off = false;
   if (auth.role === "driver") return location.replace(ON_SHOP_PC ? "driver.html" : PUBLIC.driver);      // a driver's sign-in opens the driver page
   try { await refresh(await early); } catch (e) { return home || gate("offline"); }
   mounted = ""; shell(); show();
@@ -321,9 +332,9 @@ const typing = () => /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName
 // scroll and can move the page, which felt like the phone app "getting stuck").
 const snap = () => JSON.stringify([home && [home.orders, home.sales, home.pending_devices, home.mode, home.today, home.drivers], chats, detail && { ...detail, readAt: 0 }]);
 async function tick() {
-  if (!home || document.visibilityState !== "visible" || busy) return;
-  const before = snap();
-  try { await refresh(); if (route.order && !typing() && detailStale()) await loadDetail(); } catch (e) { return; }
+  if (!home || document.visibilityState !== "visible" || busy || tick.on) return;
+  const before = snap(); tick.on = true;
+  try { await refresh(); if (route.order && !typing() && detailStale()) await loadDetail(); } catch (e) { return; } finally { tick.on = false; }
   if (typing()) return;
   if (snap() === before) return paintHealth();
   show();
