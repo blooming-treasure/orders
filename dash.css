@@ -1052,3 +1052,13 @@ body.prodfull .pit{font-size:1.4rem}body.prodfull .ppic{width:200px;height:200px
 .cxlist li.bad{color:var(--bad);font-weight:550}
 .btn.p.cxyes{background:var(--bad);border-color:var(--bad);color:#fff}
 .btn.p.cxyes:disabled{opacity:.45}
+
+/* ---- Deluxe / Premium stand out (owner, 2026-12-16: a Standard was made for a Deluxe order) ---- */
+.tag.sz,mark.sz{color:#fff;font-weight:800;text-transform:uppercase;letter-spacing:.05em}
+.tag.sz{font-size:.82rem;padding:4px 10px}
+mark.sz{padding:1px 7px;border-radius:6px;white-space:nowrap}
+.tag mark.sz{font-size:.74rem;padding:1px 6px}
+.sz.deluxe,.szbar.deluxe{background:#C2410C}.sz.premium,.szbar.premium{background:#9D174D}
+.szbar{color:#fff;border-radius:12px;padding:10px 14px;display:flex;flex-direction:column;gap:2px}
+.szbar b{font-size:1.15rem;font-weight:800;text-transform:uppercase;letter-spacing:.04em}
+.szbar small{color:#fff;font-size:.86rem}

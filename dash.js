@@ -57,7 +57,29 @@ async function srcFetch() {
   if (srcWait.length) srcT = setTimeout(srcFetch, 80);
   if (got && home && !typing()) show();
 }
-const chTag = o => [el("span", { class: "tag " + o.channel }, CH[o.channel] || o.channel), srcMark(o)];
+// Deluxe / Premium (owner, 2026-12-16: a Standard was made for a Deluxe order because the size got missed). The size is
+// read from the item's own words ("Blush Elegance - Deluxe / Wrapped", "Size: Deluxe."). "Premium" is also used for other
+// things (handwritten card, wrapping paper, blooms), so it only counts where it stands as a size.
+const SIZE_SAID = /\bsize\s*:?\s*(standard|deluxe|premium)\b/i, SIZE_DLX = /\bdeluxe\w?\b/i,
+  SIZE_PRM = /(?:^\s*|[-\u2013\u2014\/(:]\s*|\bchoice\s+|\bin\s+)premium\b(?!\s+(?:hand|bloom|flower|dish|wrap|paper|vase|qualit|rose|stem|card|proposal|ribbon|choco|green|red|pink|white))|\bpremium\s+(?:size|version|upgrade)\b|\S\s+premium\s*$/i;
+function sizeOf(name) {
+  const s = String(name || ""), said = SIZE_SAID.exec(s);
+  if (said) return /standard/i.test(said[1]) ? "" : /deluxe/i.test(said[1]) ? "Deluxe" : "Premium";
+  return SIZE_DLX.test(s) ? "Deluxe" : SIZE_PRM.test(s) ? "Premium" : "";
+}
+function sizesOf(o) {      // the Orders lists carry no items: the open orders' feed has them
+  const fed = !o.items && !(o.detail && o.detail.items) && home && home.orders.find(x => x.id === o.id);
+  const items = o.items || (o.detail && o.detail.items) || (fed && fed.items) || [];
+  const got = new Set((items.length ? items.map(i => i.name) : [o.arrangement]).map(sizeOf));
+  return ["Premium", "Deluxe"].filter(x => got.has(x));
+}
+const sizeTag = s => el("span", { class: "tag sz " + s.toLowerCase(), title: "The customer paid for the " + s + " size" }, s);
+// An item's name with its size picked out of the text
+function itemName(name) {
+  const t = plain(name), s = sizeOf(t), at = s ? (m => m ? m.index : -1)(new RegExp("\\b" + s, "i").exec(t)) : -1;
+  return at < 0 ? t : [t.slice(0, at), el("mark", { class: "sz " + s.toLowerCase() }, t.slice(at, at + s.length)), t.slice(at + s.length)];
+}
+const chTag = o => [sizesOf(o).map(sizeTag), el("span", { class: "tag " + o.channel }, CH[o.channel] || o.channel), srcMark(o)];
 const stPill = o => el("span", { class: "st " + o.status }, o.fulfil === "pickup" && o.status === "delivered" ? "Collected" : o.fulfil === "pickup" && o.status === "ready" ? "Ready for pickup" : ST[o.status]);
 const who = o => o.recipient && o.recipient.name || o.for || "";
 // How an order is named in notices: the person (or the arrangement) plus the short order number, not an 11-digit Hana number.
@@ -493,7 +515,7 @@ views.today = { title: "Today", mount(box) {
           el("div", { class: "tags" }, el("span", { class: "dq-t" + (by ? " timed" : o.due_window || o.fulfil === "pickup" ? "" : " none") }, by ? "By " + hourName(by) : o.due_window || (o.fulfil === "pickup" ? "Pickup" : "No time set")), stPill(o), chTag(o),
             o.fulfil === "pickup" && el("span", { class: "tag pk" }, "Pickup"), o.tone === "quiet" && el("span", { class: "tag q" }, "Sympathy"), o.banner && el("span", { class: "tag bn" }, o.banner.printed ? "Banner printed ✓" : "Banner: " + (o.banner.text || "see notes")),
             o.due_date && o.due_date !== t && el("span", { class: "tag w" }, dayLabel(o.due_date)), notOut(o) && el("span", { class: "tag b" }, "Not out yet")),
-          items.map(it => el("b", { class: "pit" }, (Number(it.qty) > 1 ? it.qty + " × " : "") + plain(it.name))),
+          items.map(it => el("b", { class: "pit" }, Number(it.qty) > 1 ? it.qty + " × " : "", itemName(it.name))),
           el("small", {}, [who(o) && "for " + who(o), shortNo(o), [o.city, o.zip].filter(Boolean).join(" ")].filter(Boolean).join(" · ")),
           o.card_text && el("div", { class: "quote" }, o.card_text), o.card && el("small", { class: o.card_written ? "sub" : "tag w" }, o.card_written ? "Card written " + fmtTime(o.card_written) : "Card not written yet"),
           o.instructions && el("small", {}, el("b", {}, "Instructions: "), o.instructions),
@@ -546,7 +568,7 @@ views.prep = { title: "Prep sheet", mount(box) {
   const tally = {}; for (const o of todo) for (const it of lines(o)) tally[it.name] = (tally[it.name] || 0) + (Number(it.qty) || 1);
   this.ctl.replaceChildren(chipRow([["today", "Today"], ["tomorrow", "Tomorrow"]], () => P.day, v => P.day = v),
     el("span", { class: "sub" }, `${todo.length} to make · ${made.length} already made · ${todo.filter(o => o.card && !o.card_written).length} cards still to write`));
-  this.sum.replaceChildren(el("h2", {}, "Everything to make"), todo.length ? el("div", { class: "tags wraps" }, Object.entries(tally).sort((a, b) => b[1] - a[1]).map(([name, n]) => el("span", { class: "tag" }, `${n} × ${name}`)))
+  this.sum.replaceChildren(el("h2", {}, "Everything to make"), todo.length ? el("div", { class: "tags wraps" }, Object.entries(tally).sort((a, b) => b[1] - a[1]).map(([name, n]) => el("span", { class: "tag" }, `${n} × `, itemName(name))))
     : el("div", { class: "empty" }, P.day === "today" ? "Nothing left to make today." : "Nothing to make for tomorrow yet."));
   const row = o => { const step = nextStep(o);
     return el("div", { class: "card prep" + (o.status === "preparing" ? " on" : "") },
@@ -554,7 +576,7 @@ views.prep = { title: "Prep sheet", mount(box) {
         o.banner && el("span", { class: "tag bn" }, o.banner.printed ? "Banner printed ✓" : "Banner: " + (o.banner.text || "see notes")), notOut(o) && el("span", { class: "tag b" }, "Not out yet"),
         el("span", { class: "when" }, [o.due_date !== t && P.day === "today" ? dayLabel(o.due_date) : "", o.due_window].filter(Boolean).join(" · ")),
         el("span", { class: "grow" }), el("span", { class: "acts" }, step && B(step[0], () => act(o, step[1]), "p s"), B("Open", () => openOrder(o.id), "q s"))),
-      lines(o).map(it => el("b", {}, (Number(it.qty) > 1 ? it.qty + " × " : "") + it.name)),
+      lines(o).map(it => el("b", {}, Number(it.qty) > 1 ? it.qty + " × " : "", itemName(it.name))),
       el("small", {}, [ordNo(o.order), who(o) && "for " + who(o), [o.city, o.zip].filter(Boolean).join(" ")].filter(Boolean).join(" · ")),
       o.card_text && el("div", { class: "quote" }, o.card_text), o.card && el("small", { class: o.card_written ? "sub" : "tag w" }, o.card_written ? "Card written " + fmtTime(o.card_written) : "Card not written yet"),
       o.instructions && el("small", {}, el("b", {}, "Instructions: "), o.instructions)); };
@@ -2650,6 +2672,11 @@ function drawDrawer() {
   const pic = safeUrl(o.image) ? el("a", { class: "pic", ...picLink }, el("img", { src: o.image + (o.image.includes("?") ? "&" : "?") + "width=900", alt: o.arrangement || "Arrangement" }))
     : el("a", { class: "pic none", ...picLink }, el("small", { class: "sub" }, web ? "This product has no picture on the website. Click to open it there."
       : sent ? "No picture came with this order. Click to open the link the sender included." : "No picture came with this order (Hana sends text only). Click to search for what it looks like."));
+  // The size, right on the picture. `pic_size` (loop/sync.py) says whose photo this is: the size's own, or "one" when the
+  // website has only one photo for every size. Nothing is claimed about a picture somebody changed here.
+  const sizes = sizesOf(o), own = emHas("image") || x.pic_size == null ? null : x.pic_size;
+  const sizeBar = sizes.length ? el("div", { class: "szbar " + sizes[0].toLowerCase() }, el("b", {}, "Make it " + sizes.join(" and ")),
+    safeUrl(o.image) && own != null && sizes.length === 1 && el("small", {}, own === sizes[0] ? `This is the ${own} photo.` : `The website has no ${sizes[0]} photo for this one. Make it fuller than the picture.`)) : null;
   const extras = x.extras && kv(Object.entries(x.extras).filter(([k]) => !["To", "Delivery date", "Pickup date", "Sender phone", "Occasion"].includes(k)
     && !(o.edw && ["Delivery time", "Pickup time"].includes(k))));      // 060: the day was changed here, so the website's old time is not repeated     // Vase, Notes, Fulfillment, Delivery time...
   // ---- The boxes of the popup (owner, 2026-12-01: "too much going on ... everything seems all same like a long
@@ -2687,7 +2714,7 @@ function drawDrawer() {
         (o.media_list.length || courierPics.length) ? el("small", { class: "sub" }, "Added the wrong one? Tap it, then Delete.") : null);
   if (secPhotos) secPhotos.classList.add("ph");
   const secItems = S("items", "orders", ["Items ", emEdit("items")],
-        el("div", { class: "items" }, (x.items || []).map(it => el("div", { class: "it" }, el("span", { class: "q" }, (Number(it.qty) || 1) + "×"), el("span", { class: "n" }, plain(it.name)), el("span", { class: "p" }, money(it.amount))))),
+        el("div", { class: "items" }, (x.items || []).map(it => el("div", { class: "it" }, el("span", { class: "q" }, (Number(it.qty) || 1) + "×"), el("span", { class: "n" }, itemName(it.name)), el("span", { class: "p" }, money(it.amount))))),
         kv([["Products", money(m.product)], ["Delivery", money(m.delivery)], ["Wire relay", money(m.relay)], ["Tax", money(m.tax)], ["Discount", m.discount && Number(m.discount) ? "-" + money(m.discount) : ""], ["Tip", money(m.tip)],
           np && ["Total when it came in", money(np.was)]]),
         el("div", { class: "total" }, el("span", {}, "Total"), el("b", {}, money(np ? np.now : o.total))),
@@ -2757,7 +2784,7 @@ function drawDrawer() {
       cxLine,
       moves.length || cxBtn || emBtn ? el("div", { class: "acts" }, moves, emBtn, cxBtn) : null),
     el("div", { class: "body" },
-      el("div", { class: "pcol c1" }, pic, picEdit, secTo, secPhotos, secMap),
+      el("div", { class: "pcol c1" }, sizeBar, pic, picEdit, secTo, secPhotos, secMap),
       el("div", { class: "pcol c2" }, secItems, secCard, secBanner, secDelivery),
       el("div", { class: "pcol c3" }, driverChatBox(o), o.channel === "wire" && o.source === "hana" && wireBox(o), secBuyer, secCame, secTrack, secNotes, secWho))));
   if (mapNode) drawMap(mapNode, [...(dest && path.length ? [{ ...dest, label: "Address", cls: "stop" }] : []),
