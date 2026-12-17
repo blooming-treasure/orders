@@ -7,13 +7,13 @@ const EV = { "order.received": "Order received", "prep.started": "Started making
   "bloom.photo_added": "Arrangement photo added", "delivery.assigned": "Driver assigned", "delivery.unassigned": "Driver removed",
   "delivery.booked": "Courier booking", "delivery.out": "Out for delivery", "delivery.completed": "Delivered", "pickup.collected": "Collected",
   "delivery.failed": "Could not deliver", "delivery.delayed": "Running late", "issue.resolved": "Problem cleared", "order.cancelled": "Cancelled",
-  "note.added": "Note", "media.added": "File added", "step.undone": "Undone", "order.restored": "Put back", "order.edited": "Order details changed" };
+  "note.added": "Note", "media.added": "File added", "step.undone": "Undone", "order.restored": "Put back", "order.edited": "Order details changed", "order.redelivery": "To be delivered again" };
 const STEPS = ["prep.started", "order.ready", "pickup.ready", "delivery.out", "delivery.completed", "pickup.collected", "delivery.failed", "delivery.delayed"];   // what Undo can take back
 const SRC = { shopify: "website", hana: "Hana", hana_mark: "marked in Hana, not verified", shopify_mark: "marked in Shopify, not verified", burq: "Burq", driver: "driver", staff: "staff" };
 const MSG = { confirm_phone: "We have your order", bloom_reveal: "Arrangement photo", on_its_way: "On its way", delivered: "Delivered", delivery_problem: "Delivery problem",
   pickup_ready: "Ready to collect", review_ask: "Review invitation", review_nudge: "Review reminder", thank_you_15: "Thank-you 15% code" };
 const MSG_STATE = { shadow: "Recorded only", queued: "Waiting to send", sent: "Sent", skipped: "Skipped", failed: "Failed", held: "On hold" };
-const ACT = { "order.edit": "Changed an order's delivery details", "order.cancel": "Cancelled the order", "order.uncancel": "Put a cancelled order back", "order.new": "Typed in a new order", "order.new.paid": "Marked a typed-in order paid", "order.new.cancel": "Cancelled a typed-in order", "order.new.text": "Texted a pay link",
+const ACT = { "order.redeliver": "Asked for a second delivery", "order.edit": "Changed an order's delivery details", "order.cancel": "Cancelled the order", "order.uncancel": "Put a cancelled order back", "order.new": "Typed in a new order", "order.new.paid": "Marked a typed-in order paid", "order.new.cancel": "Cancelled a typed-in order", "order.new.text": "Texted a pay link",
   "order.new.email": "Emailed a pay link", "team.code": "Made an access code", "device.code": "Signed in with an access code", "device.first": "Signed in on a first device", "device.asked": "New device asked for access", "order.view": "Opened an order", "customer.view": "Opened a customer",
   "orders.search": "Searched orders", "orders.export": "Exported orders", "customers.search": "Searched customers", "order.start": "Started making", "order.ready": "Marked ready", "order.out": "Marked out for delivery",
   "order.delivered": "Marked delivered", "order.problem": "Marked could not deliver", "order.delayed": "Marked running late", "order.resolve": "Cleared a problem", "order.undo": "Undid a step", "chat.view": "Read a customer's texts", "chat.send": "Sent a text", "order.burq_book": "Picked a Burq courier",
@@ -79,7 +79,11 @@ function itemName(name) {
   const t = plain(name), s = sizeOf(t), at = s ? (m => m ? m.index : -1)(new RegExp("\\b" + s, "i").exec(t)) : -1;
   return at < 0 ? t : [t.slice(0, at), el("mark", { class: "sz " + s.toLowerCase() }, t.slice(at, at + s.length)), t.slice(at + s.length)];
 }
-const chTag = o => [sizesOf(o).map(sizeTag), el("span", { class: "tag " + o.channel }, CH[o.channel] || o.channel), srcMark(o)];
+// 063: an order that is delivered a second time is an order of its own (source "redelivery", no price), marked `again`.
+const isAgain = o => !!(o && (o.again || o.source === "redelivery"));
+const nthTime = o => { const n = o.again && Number(o.again.n) || 1; return n === 1 ? "Second" : n === 2 ? "Third" : (n + 1) + "th"; };
+const cardTodo = o => o.card && !o.card_written && !isAgain(o);      // nothing reports back whether a second card was written
+const chTag = o => [isAgain(o) && el("span", { class: "tag rd", title: nthTime(o) + " delivery of this order. No charge." }, "Redelivery"), sizesOf(o).map(sizeTag), el("span", { class: "tag " + o.channel }, CH[o.channel] || o.channel), srcMark(o)];
 const stPill = o => el("span", { class: "st " + o.status }, o.fulfil === "pickup" && o.status === "delivered" ? "Collected" : o.fulfil === "pickup" && o.status === "ready" ? "Ready for pickup" : ST[o.status]);
 const who = o => o.recipient && o.recipient.name || o.for || "";
 // How an order is named in notices: the person (or the arrangement) plus the short order number, not an 11-digit Hana number.
@@ -128,8 +132,8 @@ async function openStudio(app, find, own, card) {
     toast(!find ? name + " is open." : j.handed ? `${name} is open on order ${find}.` : `${name} is open. Close and reopen it once, then it will jump to the order by itself.`);
   } catch (e) { window.open(link, "_blank", "noopener"); }      // an old local server without the launcher: plain link
 }
-const bannerNote = o => !o.banner ? "" : o.banner.printed ? "banner printed ✓" : "banner not printed";
-const cardNote = o => !o.card ? "" : o.card_written ? "card written ✓" : "card not written";
+const bannerNote = o => !o.banner ? "" : isAgain(o) ? "banner" : o.banner.printed ? "banner printed ✓" : "banner not printed";
+const cardNote = o => !o.card ? "" : isAgain(o) ? "card message" : o.card_written ? "card written ✓" : "card not written";
 
 // ------------------------------------------------------------------------------------------ data + actions
 async function call(fn, body) {
@@ -345,6 +349,7 @@ setInterval(() => { if (home && (waiting(detail) || home.orders.some(waiting))) 
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") document.title = "Orders · Blooming Treasure"; tick(); });
 
 // ------------------------------------------------------------------------------------------ cards
+const againWhy = o => [o.again.why, o.again.note].filter(Boolean).join(": ");      // why it is delivered again
 const thumb = (u, w) => !safeUrl(u) ? "" : /[?&]width=\d+/.test(u) ? u.replace(/width=\d+/, "width=" + w) : u + (u.includes("?") ? "&" : "?") + "width=" + w;      // the store's picture, small
 function card(o, slim, drag) {
   const d = o.delivery, step = nextStep(o), bad = o.problem || o.issue || notOut(o), pic = thumb(o.image, 120);
@@ -359,6 +364,7 @@ function card(o, slim, drag) {
     (lines => pic ? el("div", { class: "tkhead" }, el("div", {}, lines), el("img", { class: "tkpic", src: pic, alt: "", loading: "lazy", draggable: "false" })) : lines)([
       el("b", {}, el("span", { class: "nm" }, who(o) || o.buyer || "No name")),
       el("small", {}, [o.arrangement || "Order", [o.city, o.zip].filter(Boolean).join(" ")].filter(Boolean).join(" · "))]),
+    o.again && el("small", { class: "rdwhy" }, againWhy(o)),
     o.chat && o.chat.drv > 0 && el("small", {}, el("span", { class: "tag b" }, "Driver wrote")),
     el("small", {}, [shortNo(o), cardNote(o), bannerNote(o), o.media ? o.media + " file" + (o.media > 1 ? "s" : "") : ""].filter(Boolean).join(" · ")),
     d && el("small", {}, d.provider === "burq" ? "Burq courier" + (d.driver ? ": " + d.driver.split(" ")[0] : "") + (d.eta && o.status === "out" ? " · arriving " + fmtTime(d.eta) : "") : "Driver: " + d.driver),
@@ -509,7 +515,7 @@ views.today = { title: "Today", mount(box) {
         el("span", { class: "dq-t" + (by ? " timed" : !open_(o) || o.due_window || o.fulfil === "pickup" ? "" : " none") }, !open_(o) ? (o.delivered_at ? fmtTime(o.delivered_at) : "Done") : by ? "By " + hourName(by) : o.due_window || (o.fulfil === "pickup" ? "Pickup" : "No time set")),
         el("span", { class: "tr-n" }, el("b", {}, who(o) || o.buyer || "No name"), el("small", {}, [o.arrangement || "Order", [o.city, o.zip].filter(Boolean).join(" "), shortNo(o)].filter(Boolean).join(" · "))),
         el("span", { class: "tags" }, chTag(o), o.fulfil === "pickup" && el("span", { class: "tag pk" }, "Pickup"), o.tone === "quiet" && el("span", { class: "tag q" }, "Sympathy"), o.banner && el("span", { class: "tag bn" }, "Banner"),
-          (o.problem || o.issue) && el("span", { class: "tag b" }, o.problem === "delayed" ? "Running late" : "Could not deliver"), notOut(o) && el("span", { class: "tag b" }, "Not out yet"), o.card && !o.card_written && open_(o) && el("span", { class: "tag w" }, "Card not written")),
+          (o.problem || o.issue) && el("span", { class: "tag b" }, o.problem === "delayed" ? "Running late" : "Could not deliver"), notOut(o) && el("span", { class: "tag b" }, "Not out yet"), cardTodo(o) && open_(o) && el("span", { class: "tag w" }, "Card not written")),
         stPill(o), el("small", { class: "tr-d" }, d ? (d.provider === "burq" ? "Burq courier" : (d.driver || "Driver").split(" ")[0]) : o.fulfil === "delivery" && open_(o) ? "No driver" : ""),
         step ? B(step[0], () => act(o, step[1]), "p s") : el("span", {})); };
     const todo = shown.filter(open_).sort(urg), done = shown.filter(o => !open_(o));
@@ -528,12 +534,13 @@ views.today = { title: "Today", mount(box) {
             o.due_date && o.due_date !== t && el("span", { class: "tag w" }, dayLabel(o.due_date)), notOut(o) && el("span", { class: "tag b" }, "Not out yet")),
           items.map(it => el("b", { class: "pit" }, Number(it.qty) > 1 ? it.qty + " × " : "", itemName(it.name))),
           el("small", {}, [who(o) && "for " + who(o), shortNo(o), [o.city, o.zip].filter(Boolean).join(" ")].filter(Boolean).join(" · ")),
-          o.card_text && el("div", { class: "quote" }, o.card_text), o.card && el("small", { class: o.card_written ? "sub" : "tag w" }, o.card_written ? "Card written " + fmtTime(o.card_written) : "Card not written yet"),
+          o.again && el("small", { class: "rdwhy" }, againWhy(o)),
+          o.card_text && el("div", { class: "quote" }, o.card_text), o.card && !isAgain(o) && el("small", { class: o.card_written ? "sub" : "tag w" }, o.card_written ? "Card written " + fmtTime(o.card_written) : "Card not written yet"),
           o.instructions && el("small", {}, el("b", {}, "Instructions: "), o.instructions),
           step && el("div", { class: "acts" }, B(step[0], () => act(o, step[1]), "p"))));
     };
     this.board.className = "tprod";
-    this.board.replaceChildren(el("div", { class: "row tprod-h" }, el("b", {}, `${make.length} to make`), el("span", { class: "sub" }, `${make.filter(o => o.status === "preparing").length} being made · ${shown.filter(o => o.status === "ready").length} ready · ${make.filter(o => o.card && !o.card_written).length} cards still to write`),
+    this.board.replaceChildren(el("div", { class: "row tprod-h" }, el("b", {}, `${make.length} to make`), el("span", { class: "sub" }, `${make.filter(o => o.status === "preparing").length} being made · ${shown.filter(o => o.status === "ready").length} ready · ${make.filter(cardTodo).length} cards still to write`),
         el("span", { class: "grow" }), B(full ? "Leave full screen" : "Full screen", () => prodFull(!full), "s q", { title: full ? "Show the sidebar and the top bar again (Esc)" : "Hide the sidebar and the top bar: for a screen by the work table" })),
       make.length ? el("div", { class: "tprod-g" }, make.map(pcard)) : el("div", { class: "card empty" }, "Nothing left to make" + (T.day === "today" ? " today." : ".")));
     return;
@@ -589,7 +596,8 @@ views.prep = { title: "Prep sheet", mount(box) {
         el("span", { class: "grow" }), el("span", { class: "acts" }, step && B(step[0], () => act(o, step[1]), "p s"), B("Open", () => openOrder(o.id), "q s"))),
       lines(o).map(it => el("b", {}, Number(it.qty) > 1 ? it.qty + " × " : "", itemName(it.name))),
       el("small", {}, [ordNo(o.order), who(o) && "for " + who(o), [o.city, o.zip].filter(Boolean).join(" ")].filter(Boolean).join(" · ")),
-      o.card_text && el("div", { class: "quote" }, o.card_text), o.card && el("small", { class: o.card_written ? "sub" : "tag w" }, o.card_written ? "Card written " + fmtTime(o.card_written) : "Card not written yet"),
+      o.again && el("small", { class: "rdwhy" }, againWhy(o)),
+      o.card_text && el("div", { class: "quote" }, o.card_text), o.card && !isAgain(o) && el("small", { class: o.card_written ? "sub" : "tag w" }, o.card_written ? "Card written " + fmtTime(o.card_written) : "Card not written yet"),
       o.instructions && el("small", {}, el("b", {}, "Instructions: "), o.instructions)); };
   this.list.replaceChildren(...todo.map(row), made.length ? el("section", { class: "col" }, el("h2", {}, "Already made", el("span", {}, made.length)), made.map(o => card(o, true))) : "");
 } };
@@ -2460,7 +2468,7 @@ function wirePick(kind, o, amount, text) {
 // Hana sends some names with web codes in them ("baby&apos;s breath"): shown as plain text.
 const plain = s => String(s == null ? "" : s).replace(/&apos;|&#0*39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
 function wirePrice(o) {
-  if (o.channel !== "wire") return null;
+  if (o.channel !== "wire" || isAgain(o)) return null;
   const hit = wire.id === o.id && wire.data ? (wire.data.msgs || []).filter(m => m.dir === "in").map(m => ({ m, x: /new\s+price\s*:?\s*\$?\s*([\d,]+(?:\.\d{1,2})?)/i.exec(m.body || "") })).filter(y => y.x).pop() : null;
   const said = hit ? Number(hit.x[1].replace(/,/g, "")) : 0, tot = Number(o.total) || 0;
   // 062: the database puts the wire service's new price on the order itself (so "Sold today", the lists and Reports
@@ -2613,7 +2621,7 @@ function drawDrawer() {
   const upload = kind => { pick.onchange = () => { const files = [...pick.files]; pick.value = ""; if (files.length) sendFiles(o.id, files, kind); }; pick.click(); };
   const mine = sending.filter(x => x.order === o.id);       // photos picked a moment ago that are still on their way
   const last = o.events.filter(e => STEPS.includes(e.type) || e.type === "step.undone").pop();     // the newest step, or the undo that took it back
-  const moves = [step && B(step[0], () => act(o, step[1]), "p"),
+  const moves = [rdCan(o) && B([icon("deliveries", 15), " Redeliver"], () => redeliverBox(o), "p", { id: "rd-open", title: "Puts this order back in the queue for a second delivery. It asks first." }), step && B(step[0], () => act(o, step[1]), "p"),
     o.status === "received" && B(o.fulfil === "pickup" ? "Ready for pickup" : "Ready", () => act(o, "ready")),
     o.status === "out" && B("Running late", () => act(o, "delayed"), "d"), o.status === "out" && B("Could not deliver", () => act(o, "problem"), "d"),
     o.status === "out" && d && d.provider === "burq" && B("Mark delivered", () => act(o, "delivered")),
@@ -2648,7 +2656,14 @@ function drawDrawer() {
   const emHas = k => !!(o.edm && (o.edm.parts || []).includes(k));
   const edmLine = o.edm && (o.edm.parts || []).length ? el("small", { class: "edsay", id: "edm-say" },
     `Edited in Bloom Desk${o.edm.by ? " by " + o.edm.by : ""}, ${fmtStamp(o.edm.at)}: ${o.edm.parts.map(k => EM_PARTS[k] || k).join(", ")}. `,
-    el("span", { class: "bad" }, (o.source === "shopify" ? "Shopify" : "Hana") + " still has the old ones.")) : null;
+    !isAgain(o) && el("span", { class: "bad" }, (o.source === "shopify" ? "Shopify" : "Hana") + " still has the old ones.")) : null;
+  // 063: this is a second delivery / this order has one
+  const ag = o.again, rd = o.redelivery;
+  const rdLine = ag ? el("div", { class: "rdl" }, el("span", {}, el("b", {}, nthTime(o) + " delivery, no charge. "), againWhy(o),
+      el("small", {}, `Asked by ${ag.by || "the team"}, ${fmtStamp(ag.at)}.` + (ag.first_at ? ` The one before was delivered ${fmtStamp(ag.first_at)}.` : "") + (ag.tell ? " The buyer gets one message, when it is delivered." : " Nobody is messaged."))),
+      B("Open the one before", () => swapOrder(ag.prev || ag.of), "s"))
+    : rd ? el("div", { class: "rdl" }, el("span", {}, el("b", {}, rd.status === "delivered" ? "Delivered again. " : "Being delivered again. "), [dayLabel(rd.due_date), rd.status !== "delivered" && ST[rd.status]].filter(Boolean).join(" \u00b7 ")),
+      B("Open it", () => swapOrder(rd.id), "s")) : null;
   const picEdit = emCan(o) && el("div", { class: "acts picacts" }, B("Change picture or link", () => editMoreBox(o, "image"), "s q", { title: "Pick one of the store's arrangements, or paste a picture address and a link. It asks first." }));
   const texts = !c || !c.phones.length || !open_(o) ? null : o.sms_updates ? el("div", { class: "acts" }, el("small", {}, "Order texts are on for this buyer."), B("They said no", () => act(o, "sms_no"), "q s"))
     : el("div", { class: "acts" }, el("small", {}, o.sms_asked ? "Buyer said no to texts." : "Ask: “May we text you updates about this order?”"), B("Said yes", () => act(o, "sms_yes"), "s"), !o.sms_asked && B("Said no", () => act(o, "sms_no"), "q s"));
@@ -2701,6 +2716,7 @@ function drawDrawer() {
   const np = wirePrice(o);
   // 059: a change made in Bloom Desk that is still in force (o.ed), and where the source stands
   const edSh = o.ed && o.ed.shopify, edSay = !o.ed ? null
+    : isAgain(o) ? ["", false]
     : o.source !== "shopify" ? ["Hana still shows the old address: change it in Hana too.", true]
     : !edSh || edSh.state === "done" ? ["Shopify has the new address too.", false]
     : edSh.state === "failed" ? [`NOT changed in Shopify: ${edSh.note || "Shopify did not answer"}. Change it in Shopify yourself. Bloom Desk uses the new address.`, true]
@@ -2709,7 +2725,7 @@ function drawDrawer() {
   // 060: its day was changed in Bloom Desk and that change is still in force (o.edw)
   const edwSrc = o.edw && o.edw.src || {}, edwLine = o.edw && el("small", { class: "edsay", id: "edw-say" },
     `Day changed in Bloom Desk${o.edw.by ? " by " + o.edw.by : ""}, ${fmtStamp(o.edw.at)} (it was ${edwSrc.date ? fmtDate(edwSrc.date) : "no day"}${edwSrc.window ? ", " + edwSrc.window : ""}). `,
-    el("span", { class: "bad" }, o.source === "shopify" ? "Shopify still shows the old day." : "Hana still shows the old day: change it in Hana too."));
+    !isAgain(o) && el("span", { class: "bad" }, o.source === "shopify" ? "Shopify still shows the old day." : "Hana still shows the old day: change it in Hana too."));
   const dayBtn = edwCan(o) && B("Change day", () => editWhenBox(o), "s q", { title: "Change the day or the time. It asks first." });
   const secTo = o.fulfil === "delivery" ? S("to", "pin", "Deliver to", r ? [el("b", { class: "big" }, r.name || o.for || ""), el("div", { class: "addr" }, addr),
         el("div", { class: "acts" }, el("a", { class: "btn s q", href: "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(addr), target: "_blank", rel: "noopener noreferrer" }, icon("pin", 15), " Map"),
@@ -2728,20 +2744,20 @@ function drawDrawer() {
         el("div", { class: "items" }, (x.items || []).map(it => el("div", { class: "it" }, el("span", { class: "q" }, (Number(it.qty) || 1) + "×"), el("span", { class: "n" }, itemName(it.name)), el("span", { class: "p" }, money(it.amount))))),
         kv([["Products", money(m.product)], ["Delivery", money(m.delivery)], ["Wire relay", money(m.relay)], ["Tax", money(m.tax)], ["Discount", m.discount && Number(m.discount) ? "-" + money(m.discount) : ""], ["Tip", money(m.tip)],
           np && ["Total when it came in", money(np.was)]]),
-        el("div", { class: "total" }, el("span", {}, "Total"), el("b", {}, money(np ? np.now : o.total))),
+        isAgain(o) ? el("small", { class: "sub" }, "No charge: the price is on the first order, so the sale is counted once.") : el("div", { class: "total" }, el("span", {}, "Total"), el("b", {}, money(np ? np.now : o.total))),
         np && el("small", { class: "np" }, `The wire service changed the price to ${money(np.now)}${np.at ? " on " + fmtStamp(np.at) : ""}. It came in at ${money(np.was)}.`),
         kv([["Paid by", x.payment], ["Coupon", x.coupon], ["Taken by", x.taken_by], ["Occasion", o.occasion]]), edmLine);
   const secCard = x.card ? S("card", "card", ["Card message ", B("Copy", () => copyText(x.card, "Card message"), "s q"), " ", emEdit("card")], el("div", { class: "quote" }, x.card),
         emHas("card") && el("small", { class: "edsay", id: "edm-card" }, el("span", { class: "bad" }, "Added or changed in Bloom Desk. To write it, use “Write it in Card Studio” on the shop PC: that hands this message over. Card Studio's own list does not have it until then.")),
         el("div", { class: "acts" }, ON_SHOP_PC && B([icon("card", 15), " Write it in Card Studio"], () => openStudio("card", o.order, false, { m: x.card, to: ((o.recipient || {}).name || o.for || ""), day: o.due_date || "", ch: emHas("card") }), "s", { title: "Opens this card in Card Studio, ready to write on the right card." }),
-          el("small", { class: "sub" }, x.card_written ? "Written by the pen " + fmtStamp(x.card_written) : "Not written yet")))
+          el("small", { class: "sub" }, isAgain(o) ? "Needs the card again? Write it, or use the first one." : x.card_written ? "Written by the pen " + fmtStamp(x.card_written) : "Not written yet")))
     : open_(o) ? S("card", "card", "Card message", el("small", { class: "sub" }, "This order came without a card message."),
         el("div", { class: "acts" }, B("+ Add a card message", () => editMoreBox(o, "card"), "s", { id: "add-card", title: "Type the message here. It asks before it saves." }))) : null;
   const secBanner = x.banner ? S("banner", "ribbon", ["Banner ", x.banner.text && B("Copy", () => copyText(x.banner.text, "Banner wording"), "s q")],
         x.banner.text ? el("div", { class: "quote" }, x.banner.text) : el("small", { class: "sub" }, "The wording was not found by itself: Ribbon Studio shows the order's notes to pick it from."),
         x.banner.style && el("small", { class: "sub" }, x.banner.style),
         el("div", { class: "acts" }, ON_SHOP_PC && B([icon("ribbon", 15), " Print it in Ribbon Studio"], () => openStudio("ribbon", o.order), "s", { title: "Opens this order's banner in Ribbon Studio with the wording filled in. Check it, then print." }),
-          el("small", { class: "sub" }, x.banner.printed ? "Printed " + fmtStamp(x.banner.printed) : "Not printed yet"))) : null;
+          el("small", { class: "sub" }, isAgain(o) ? "" : x.banner.printed ? "Printed " + fmtStamp(x.banner.printed) : "Not printed yet"))) : null;
   const secDelivery = o.fulfil === "delivery" && o.status !== "cancelled" ? S("dlv", "deliveries", "Delivery",
         d && kv([[d.provider === "burq" ? "Burq courier" : "Shop driver", d.driver || "not assigned yet"], ["Vehicle", d.vehicle], ["Status", (d.status || "").replace(/_/g, " ")], ["Arriving about", o.status === "out" ? fmtTime(d.eta) : ""],
           safeUrl(d.tracking_url) && ["Burq tracking", el("a", { class: "btn s q", href: d.tracking_url, target: "_blank", rel: "noopener noreferrer" }, "Open")],
@@ -2773,7 +2789,7 @@ function drawDrawer() {
   // "How did they find us?": the automatic answer with its reason, and a menu to correct it (a person's pick always wins).
   if (!drawer.came || drawer.came.id !== o.id) { drawer.came = { id: o.id, r: null }; loadCame(o.id); }
   const cm = drawer.came.r, cs = cm && cm.came && CAME[cm.came];
-  const secCame = cm && o.channel !== "wire" ? S("came", "search", "How did they find us?",
+  const secCame = cm && o.channel !== "wire" && !isAgain(o) ? S("came", "search", "How did they find us?",
       el("div", { class: "row" }, cs ? el("b", { class: "grow camel" }, srcBadge(cm.came), cs[1]) : el("span", { class: "sub grow" }, "Not known yet"),
         select(CAME_PICK.map(([v, t]) => [v, v ? t : cm.fixed ? "Back to automatic" : "Change…"]), cm.fixed || "", v => setCame(o, v), "How did they find us")),
       el("small", { class: "sub" }, cm.fixed ? "Picked by hand." + (cm.auto && cm.auto !== cm.fixed && CAME[cm.auto] ? " The automatic answer was: " + CAME[cm.auto][1] + "." : "") : cm.note || (cs ? "" : "Worked out within 15 minutes of the order coming in."))) : null;
@@ -2792,7 +2808,7 @@ function drawDrawer() {
         (o.problem || o.issue) && el("span", { class: "tag b" }, o.problem === "delayed" ? "Running late" : "Could not deliver"), x.hana_status === "Rejected" && el("span", { class: "tag b" }, "Rejected in Hana"),
         el("span", { class: "sub" }, [ordNo(o.order), dayLabel(o.due_date), o.due_window].filter(Boolean).join(" · "))),
       o.status !== "cancelled" && el("div", { class: "steps", title: ST[o.status] }, [0, 1, 2, 3, 4].map(i => el("span", { class: i <= rank ? "on" : "" }))),
-      cxLine,
+      cxLine, rdLine,
       moves.length || cxBtn || emBtn ? el("div", { class: "acts" }, moves, emBtn, cxBtn) : null),
     el("div", { class: "body" },
       el("div", { class: "pcol c1" }, sizeBar, pic, picEdit, secTo, secPhotos, secMap),
@@ -2814,6 +2830,12 @@ const cxShopCan = o => o.source === "shopify" && o.status !== "delivered";
 const CXL_WHY = [["customer", "Customer cancelled"], ["duplicate", "Duplicate order"], ["test", "Test order"], ["cannot", "We cannot fill it"], ["other", "Other"]];
 function cancelSays(o, shop) {      // [sentence, is a warning]; shop = the Shopify tick is on
   const d = o.delivery, src = o.source === "shopify" ? "Shopify" : "Hana", drv = d && d.driver ? d.driver.split(" ")[0] : "The driver";
+  if (isAgain(o)) return [
+    ["Only this second delivery is cancelled. The first one stays in the history as delivered.", false],
+    ["Nobody is told and no money moves.", false],
+    shopHas(o) ? [`${drv} has it ${o.status === "out" ? "and is on the way with it" : "on the route"}. It leaves the driver app: tell ${drv === "The driver" ? "the driver" : drv}.`, o.status === "out"] : null,
+    burqLive(o) && open_(o) ? ["A Burq courier is booked for it. This does NOT cancel the courier: cancel it in Burq (app.burqup.com).", true] : null,
+    ["A wrong tap can be taken back: open the order and press Put it back.", false]].filter(Boolean);
   return [
     ["It leaves Today, Orders, Deliveries and the sales figures. It stays in All orders, marked Cancelled.", false],
     o.channel === "wire" ? ["The wire service is NOT told, and the order stays open in Hana. To turn it down, use Reject in the Wire service box or cancel it in Hana.", true]
@@ -2858,6 +2880,57 @@ function cancelBox(o) {
     tick, list,
     el("div", { class: "acts" }, yes, B("No, keep it", () => m.remove(), "q")));
 }
+// ------------------------------------------------------------------------------------------ Deliver it again (063)
+// Owner 2026-12-17: "add an option to redeliver an order which puts it back in the queue (this is for an order that the
+// customer did not like ...)". A delivered delivery gets a SECOND order next to it: same number, address, items and
+// card, no price, in "To make" for the chosen day. The first one stays delivered, with its photos.
+const rdCan = o => o.status === "delivered" && o.fulfil === "delivery" && !o.redelivery;
+const RD_WHY = [["unhappy", "Customer did not like it"], ["damaged", "Arrived damaged or wilted"], ["wrong", "Something wrong or missing"], ["address", "Went to the wrong place"], ["other", "Other"]];
+const swapOrder = id => { detail = null; location.replace("#/" + route.view + "/o/" + id); };      // the other delivery, in the same popup
+function redeliverBox(o) {
+  let why = ""; const buyer = o.customer && ["web", "phone"].includes(o.channel), src = o.source === "shopify" ? "Shopify" : "Hana", f = { date: home.today, win: "" };
+  const waits = (o.messages || []).some(g => ["queued", "shadow"].includes(g.state) && ["review_ask", "review_nudge", "thank_you_15"].includes(g.template));
+  const norm = v => String(v || "").trim().toLowerCase(), list = el("ul", { class: "cxlist" }), hint = el("small", { class: "sub", id: "rd-hint" });
+  const wrong = () => !why ? "Pick why." : !/^\d{4}-\d{2}-\d{2}$/.test(f.date) ? "Pick a day." : f.date < home.today ? "That day is already past." : why === "other" && !note.value.trim() ? "Say in a few words why." : "";
+  const says = () => {
+    list.replaceChildren(...[
+      [`It goes into To make for ${f.date === home.today ? "today" : dayLabel(f.date) || "that day"}, marked Redelivery, with the same address, items and card. You can change any of them on it afterwards.`, false],
+      ["This first delivery stays in the history, with its photos.", false],
+      [`No charge and no refund: no money moves, and the sale is counted once. ${src} keeps showing it as delivered.` + (o.channel === "wire" ? " The wire service is not told." : ""), false],
+      !buyer ? ["Nobody is messaged.", false] : tell.checked ? ["The buyer gets nothing now, and one message when it is delivered.", false] : ["The buyer is not messaged at all. Tell them yourself.", false],
+      waits && ["Their review invitation and thank-you code wait until the day after the second delivery.", false]].filter(Boolean).map(([s]) => el("li", {}, s)));
+    const w = wrong(); hint.textContent = w; yes.disabled = !!w;
+    for (const c of times.children) c.setAttribute("aria-pressed", String(norm(c.dataset.v) === norm(f.win)));
+  };
+  const tell = el("input", { type: "checkbox", id: "rd-tell", checked: "", onchange: () => says() });
+  const note = el("input", { class: "in", id: "rd-note", maxlength: 300, placeholder: "What to do differently this time (the team and the driver see this)", "aria-label": "What to do differently this time", oninput: () => says() });
+  const chips = el("div", { class: "chips", role: "group", "aria-label": "Why is it delivered again" }, RD_WHY.map(([v, text]) => el("button", { class: "chip", type: "button", "aria-pressed": "false", "data-v": v,
+    onclick: e => { why = v; for (const b of chips.children) b.setAttribute("aria-pressed", String(b === e.currentTarget)); if (v === "other") note.focus(); says(); } }, text)));
+  const day = el("input", { class: "in", type: "date", id: "rd-date", value: f.date, min: home.today, "aria-label": "Delivery day", oninput: e => { f.date = e.target.value; says(); } });
+  const win = el("input", { class: "in", id: "rd-win", maxlength: 40, placeholder: "Any time, or type one (2pm - 4pm)", "aria-label": "Time", oninput: e => { f.win = e.target.value; says(); } });
+  const times = el("div", { class: "chips", role: "group", "aria-label": "Common times" }, [""].concat(N_TIMES.delivery.filter(Boolean)).map(v => el("button", { class: "chip", type: "button", "aria-pressed": "false", "data-v": v,
+    onclick: () => { f.win = v; win.value = v; says(); } }, v || "Any time")));
+  const yes = B("Yes, deliver it again", async () => {
+    if (busy || wrong()) return;
+    busy = true; yes.disabled = true;
+    try {
+      const r = await call("dash_redeliver", { p_order: o.id, p_date: f.date, p_window: f.win.trim(), p_why: why, p_note: note.value.trim(), p_tell: !!buyer && tell.checked });
+      m.remove();
+      await refresh().catch(() => {});
+      if (route.order) swapOrder(r.id); else openOrder(r.id);
+      toast(`Back in the queue: ${label(o)}, ${f.date === home.today ? "today" : dayLabel(f.date)}. It is in To make.`);
+    }
+    catch (e) { toast("Not done: " + e.message, true); yes.disabled = false; }
+    finally { busy = false; show(); }
+  }, "p", { disabled: true, id: "rd-yes" });
+  const m = modal("Deliver this order again?", el("p", { class: "cxwho" }, el("b", {}, label(o)), o.arrangement ? " \u00b7 " + plain(o.arrangement) : ""),
+    el("div", { class: "cxsec" }, el("b", {}, "Why?"), chips, note),
+    el("div", { class: "ewg" }, el("label", { class: "edl" }, el("span", {}, "Day"), day), el("label", { class: "edl" }, el("span", {}, "Time"), win)), times,
+    buyer && el("label", { class: "cxtick" }, tell, el("span", {}, "Tell the buyer when it is delivered")),
+    list, hint,
+    el("div", { class: "acts" }, yes, B("No, go back", () => m.remove(), "q")));
+  says();
+}
 async function putBack(o, sure) {
   if (!sure && !await ask(`Put this order back?\n\n${label(o)} returns to where it was before it was cancelled, with its driver if it had one. Messages that were stopped wait again.`, "Yes, put it back")) return;
   if (busy) return; busy = true; show();
@@ -2881,7 +2954,7 @@ function editSays(o, moved, pick) {      // [sentence, is a warning]
   const d = o.delivery, drv = d && d.driver ? d.driver.split(" ")[0] : "";
   return [
     ["Bloom Desk, the driver app, the map and Burq use the new details from now on.", false],
-    o.source === "shopify" ? ["Shopify gets the new address too, within a minute or two.", false]
+    isAgain(o) ? null : o.source === "shopify" ? ["Shopify gets the new address too, within a minute or two.", false]
       : ["Hana keeps the old address: it cannot be changed from here. Change it in Hana too." + (o.channel === "wire" ? " The wire service is not told." : ""), true],
     shopHas(o) ? [`${drv || "The driver"} has this stop${o.status === "out" ? " and is on the way" : ""}. The driver app shows the new address at its next refresh: tell ${drv || "the driver"}.`, o.status === "out"] : null,
     burqLive(o) && open_(o) ? ["A Burq courier is already booked with the OLD address. Change or cancel it in Burq (app.burqup.com).", true] : null,
@@ -2949,7 +3022,7 @@ function editToBox(o) {
       m.remove();
       await Promise.all([refresh(), route.order && loadDetail()]);
       if (detail) detail.line = feedLine(detail.id);
-      toast("Changed: " + label(o) + (o.source === "shopify" ? ". Shopify follows in a minute or two." : ". Hana still has the old address."));
+      toast("Changed: " + label(o) + (isAgain(o) ? "" : o.source === "shopify" ? ". Shopify follows in a minute or two." : ". Hana still has the old address."));
     }
     catch (e) { toast("Not changed: " + e.message, true); save.disabled = false; }
     finally { busy = false; show(); }
@@ -2973,7 +3046,7 @@ function whenSays(o, dayMoved) {      // [sentence, is a warning]
   return [
     ["Today, Orders, Deliveries and the prep sheet show it on the new day and time.", false],
     o.customer ? ["The buyer is not messaged. Their tracking page shows the new day: tell them yourself if they did not ask for it.", false] : null,
-    o.source === "shopify" ? ["Shopify keeps the old day (the day on a Shopify order cannot be changed), so Card Studio and Ribbon Studio still list it under the old day.", true]
+    isAgain(o) ? null : o.source === "shopify" ? ["Shopify keeps the old day (the day on a Shopify order cannot be changed), so Card Studio and Ribbon Studio still list it under the old day.", true]
       : ["Hana keeps the old day: change it in Hana too." + (o.channel === "wire" ? " The wire service is not told." : ""), true],
     !dayMoved && shopHas(o) ? [`${drv || "The driver"} has this stop: tell ${drv || "the driver"} about the new time.`, false] : null,
     burqLive(o) && open_(o) ? ["A Burq courier is already booked. This does NOT change the courier: change or cancel it in Burq (app.burqup.com).", true] : null].filter(Boolean);
@@ -3003,7 +3076,7 @@ function editWhenBox(o) {
       m.remove();
       await Promise.all([refresh(), route.order && loadDetail()]);
       if (detail) detail.line = feedLine(detail.id);
-      toast(`Changed: ${label(o)}. Now ${dayLabel(f.date)}${f.win.trim() ? " \u00b7 " + f.win.trim() : ""}.` + (o.source === "shopify" ? "" : " Hana still has the old day."));
+      toast(`Changed: ${label(o)}. Now ${dayLabel(f.date)}${f.win.trim() ? " \u00b7 " + f.win.trim() : ""}.` + (o.source === "shopify" || isAgain(o) ? "" : " Hana still has the old day."));
     }
     catch (e) { toast("Not changed: " + e.message, true); save.disabled = false; }
     finally { busy = false; show(); }
@@ -3028,8 +3101,8 @@ function moreSays(o, ch) {      // [sentence, is a warning]; ch = the parts that
   return [
     ["Bloom Desk, the prep sheet and the driver app show the new details at once.", false],
     o.customer ? ["The buyer is not messaged." + (seen.length ? ` Their tracking page and later emails show the new ${seen.join(", ")}.` : ""), false] : null,
-    [`${src} is not changed from here: it keeps what it has.` + (o.channel === "wire" ? " The wire service is not told." : ""), true],
-    "items" in ch ? [`Prices and the total stay as they are. A different price is charged or refunded in ${src}.`, true] : null,
+    isAgain(o) ? null : [`${src} is not changed from here: it keeps what it has.` + (o.channel === "wire" ? " The wire service is not told." : ""), true],
+    "items" in ch && !isAgain(o) ? [`Prices and the total stay as they are. A different price is charged or refunded in ${src}.`, true] : null,
     "card" in ch ? ["To write the card, press “Write it in Card Studio” on this order afterwards (shop PC). Card Studio's own list does not have this message until then.", true] : null,
     "tone" in ch ? [ch.tone === "quiet" ? "Sympathy: messages use plain wording, and no review reminder or review text is sent." : "No longer marked sympathy: messages use the usual wording.", false] : null].filter(Boolean);
 }
