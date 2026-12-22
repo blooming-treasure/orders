@@ -67,23 +67,61 @@ function sizeOf(name) {
   if (said) return /standard/i.test(said[1]) ? "" : /deluxe/i.test(said[1]) ? "Deluxe" : "Premium";
   return SIZE_DLX.test(s) ? "Deluxe" : SIZE_PRM.test(s) ? "Premium" : "";
 }
-function sizesOf(o) {      // the Orders lists carry no items: the open orders' feed has them
+function saidOf(o) {      // the words an order is described with. The Orders lists carry no items: the open orders' feed has them
   const fed = !o.items && !(o.detail && o.detail.items) && home && home.orders.find(x => x.id === o.id);
   const items = o.items || (o.detail && o.detail.items) || (fed && fed.items) || [];
-  const got = new Set((items.length ? items.map(i => i.name) : [o.arrangement]).map(sizeOf));
+  return items.length ? items.map(i => i.name) : [o.arrangement];
+}
+function sizesOf(o) {
+  const got = new Set(saidOf(o).map(sizeOf));
   return ["Premium", "Deluxe"].filter(x => got.has(x));
 }
 const sizeTag = s => el("span", { class: "tag sz " + s.toLowerCase(), title: "The customer paid for the " + s + " size" }, s);
 // An item's name with its size picked out of the text
 function itemName(name) {
   const t = plain(name), s = sizeOf(t), at = s ? (m => m ? m.index : -1)(new RegExp("\\b" + s, "i").exec(t)) : -1;
-  return at < 0 ? t : [t.slice(0, at), el("mark", { class: "sz " + s.toLowerCase() }, t.slice(at, at + s.length)), t.slice(at + s.length)];
+  const hits = at < 0 ? [] : [[at, s.length, "sz " + s.toLowerCase()]];
+  const calm = presCalm(t);      // same length as t, with "no vase" blanked
+  const picked = PRES_PICKED.exec(calm), from = picked ? picked.index : 0;
+  for (const [re, cls] of [[PRES_WRAP_G, "pr wrap"], [PRES_VASE_G, "pr vase"]]) { re.lastIndex = from; for (let m; (m = re.exec(calm));) hits.push([m.index, m[0].length, cls]); }
+  if (!hits.length) return t;
+  hits.sort((a, b) => a[0] - b[0]);
+  const out = []; let done = 0;
+  for (const [i, n, cls] of hits) { if (i < done) continue; out.push(t.slice(done, i), el("mark", { class: cls }, t.slice(i, i + n))); done = i + n; }
+  return out.concat(t.slice(done));
 }
+// Wrapped or in a vase (owner, 2026-12-22: "just how we did for ... standard or deluxe or premium i want that to be done
+// for if its wrapped or glass vase"). Read from the same words as the size: the website's own choice ("Blush Elegance -
+// Deluxe / Wrapped", "... / Glass Vase"), an add-on line ("Christian Dior wrapping paper", "Illume Glow Glass Vase"), or
+// what was typed in Hana / sent by a wire service ("2dz Red Roses - Wrapped", "... in a clear glass vase"). Nothing said
+// = no tag: it never guesses.
+const PRES_NO = /\b(?:no|not|without|w\/o)\s+(?:a\s+|the\s+)?(?:glass\s+|clear\s+)?(?:vase|wrap\w*)/ig;
+const PRES_WRAP = /\bwrap(?:ped|ping|s)?(?:\s+paper)?\b|\b(?:white|pink|black|red|gold|kraft|brown)\s+paper\b|^\s*(?:white|pink|black)\s*&\s*gold\s*$|^\s*christian dior\s*$/i,
+  PRES_VASE = /\b(?:(?:clear|glass)\s+(?:[\w-]+\s+){0,2})?vase\b|\b(?:glass|clear)\s+(?:cube|cylinder|bowl|jar)\b/i, PRES_GLASS = /\b(?:glass|clear)\b/i,
+  PRES_PICKED = /\s\/\s*(wrapped|glass vase)\s*$/i;      // the website's own choice at the end of the name: it alone decides
+const PRES_WRAP_G = new RegExp(PRES_WRAP.source, "ig"), PRES_VASE_G = new RegExp(PRES_VASE.source, "ig");
+const presCalm = t => String(t).replace(PRES_NO, m => " ".repeat(m.length));
+function presOf(name) {      // -> "" | "wrap" | "vase" | "glass" | "wrap+vase" ...
+  const all = presCalm(plain(name)), picked = PRES_PICKED.exec(all), s = picked ? picked[1] : all, vases = s.match(PRES_VASE_G) || [];
+  return [PRES_WRAP.test(s) && "wrap", vases.length && (vases.some(v => PRES_GLASS.test(v)) ? "glass" : "vase")].filter(Boolean).join("+");
+}
+// The paper or the vase by name, when the order says which ("Christian Dior wrapping paper", "Illume Glow Glass Vase")
+const paperOf = n => { const t = plain(n).trim(), m = /^(.{2,40}?)\s+wrapping paper$/i.exec(t); return m ? m[1] : /^(?:(?:white|pink|black)\s*&\s*gold|christian dior)$/i.test(t) ? t : ""; };
+const vaseOf = n => { const t = plain(n).trim(); return /^[^,\/]{3,40}\bvase$/i.test(t) && !/\s-\s|\bin\b/i.test(t) ? t : ""; };
+function presOfOrder(o) {
+  const said = saidOf(o), got = new Set(said.flatMap(n => presOf(n).split("+"))), x = o.detail && o.detail.extras || {};
+  const wrapX = plain(x.Wrapping || "").trim(), vaseX = /^as shown$/i.test(String(x.Vase || "").trim()) ? "" : plain(x.Vase || "").trim();      // the website's own lines
+  if (wrapX) got.add("wrap"); if (vaseX) got.add(PRES_GLASS.test(vaseX) ? "glass" : "vase");
+  return { wrap: got.has("wrap"), vase: got.has("glass") ? "Glass vase" : got.has("vase") ? "Vase" : "",
+    paper: wrapX || said.map(paperOf).find(Boolean) || "", vaseName: vaseX || said.map(vaseOf).find(Boolean) || "" };
+}
+const presTags = o => { const p = presOfOrder(o); return [p.wrap && el("span", { class: "tag pr wrap", title: "The customer chose it wrapped" + (p.paper ? ": " + p.paper : "") }, "Wrapped"),
+  p.vase && el("span", { class: "tag pr vase", title: "It goes in a vase" + (p.vaseName ? ": " + p.vaseName : "") }, p.vase)]; };
 // 063: an order that is delivered a second time is an order of its own (source "redelivery", no price), marked `again`.
 const isAgain = o => !!(o && (o.again || o.source === "redelivery"));
 const nthTime = o => { const n = o.again && Number(o.again.n) || 1; return n === 1 ? "Second" : n === 2 ? "Third" : (n + 1) + "th"; };
 const cardTodo = o => o.card && !o.card_written && !isAgain(o);      // nothing reports back whether a second card was written
-const chTag = o => [isAgain(o) && el("span", { class: "tag rd", title: nthTime(o) + " delivery of this order. No charge." }, "Redelivery"), sizesOf(o).map(sizeTag), el("span", { class: "tag " + o.channel }, CH[o.channel] || o.channel), srcMark(o)];
+const chTag = o => [isAgain(o) && el("span", { class: "tag rd", title: nthTime(o) + " delivery of this order. No charge." }, "Redelivery"), sizesOf(o).map(sizeTag), presTags(o), el("span", { class: "tag " + o.channel }, CH[o.channel] || o.channel), srcMark(o)];
 const stPill = o => el("span", { class: "st " + o.status }, o.fulfil === "pickup" && o.status === "delivered" ? "Collected" : o.fulfil === "pickup" && o.status === "ready" ? "Ready for pickup" : ST[o.status]);
 const who = o => o.recipient && o.recipient.name || o.for || "";
 // How an order is named in notices: the person (or the arrangement) plus the short order number, not an 11-digit Hana number.
@@ -2703,6 +2741,10 @@ function drawDrawer() {
   const sizes = sizesOf(o), own = emHas("image") || x.pic_size == null ? null : x.pic_size;
   const sizeBar = sizes.length ? el("div", { class: "szbar " + sizes[0].toLowerCase() }, el("b", {}, "Make it " + sizes.join(" and ")),
     safeUrl(o.image) && own != null && sizes.length === 1 && el("small", {}, own === sizes[0] ? `This is the ${own} photo.` : `The website has no ${sizes[0]} photo for this one. Make it fuller than the picture.`)) : null;
+  // Wrapped or in a vase, under the size (same words as the tag; the paper / vase by name when the order says which)
+  const pres = presOfOrder(o), presBar = pres.wrap || pres.vase ? el("div", { class: "prbars" },
+    pres.wrap && el("div", { class: "prbar wrap" }, el("b", {}, "Wrapped"), pres.paper && el("small", {}, "Paper: " + pres.paper)),
+    pres.vase && el("div", { class: "prbar vase" }, el("b", {}, "In a " + pres.vase.toLowerCase()), pres.vaseName && el("small", {}, pres.vaseName))) : null;
   const extras = x.extras && kv(Object.entries(x.extras).filter(([k]) => !["To", "Delivery date", "Pickup date", "Sender phone", "Occasion"].includes(k)
     && !(o.edw && ["Delivery time", "Pickup time"].includes(k))));      // 060: the day was changed here, so the website's old time is not repeated     // Vase, Notes, Fulfillment, Delivery time...
   // ---- The boxes of the popup (owner, 2026-12-01: "too much going on ... everything seems all same like a long
@@ -2811,7 +2853,7 @@ function drawDrawer() {
       cxLine, rdLine,
       moves.length || cxBtn || emBtn ? el("div", { class: "acts" }, moves, emBtn, cxBtn) : null),
     el("div", { class: "body" },
-      el("div", { class: "pcol c1" }, sizeBar, pic, picEdit, secTo, secPhotos, secMap),
+      el("div", { class: "pcol c1" }, sizeBar, presBar, pic, picEdit, secTo, secPhotos, secMap),
       el("div", { class: "pcol c2" }, secItems, secCard, secBanner, secDelivery),
       el("div", { class: "pcol c3" }, driverChatBox(o), o.channel === "wire" && o.source === "hana" && wireBox(o), secBuyer, secCame, secTrack, secNotes, secWho))));
   if (mapNode) drawMap(mapNode, [...(dest && path.length ? [{ ...dest, label: "Address", cls: "stop" }] : []),

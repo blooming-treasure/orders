@@ -1069,3 +1069,13 @@ mark.sz{padding:1px 7px;border-radius:6px;white-space:nowrap}
 .rdl>span{flex:1 1 240px;min-width:0;overflow-wrap:anywhere}
 .rdl small{display:block;color:#5B21B6}
 .rdl .btn{background:var(--white);border-color:#6D28D9;color:#5B21B6}
+
+/* 2026-12-22: wrapped or in a vase, tagged like the size (dark = wrapped, blue = vase) */
+.tag.pr,mark.pr{color:#fff;font-weight:800;text-transform:uppercase;letter-spacing:.05em}
+.tag.pr{font-size:.82rem;padding:4px 10px}
+mark.pr{padding:1px 7px;border-radius:6px;white-space:nowrap}
+.pr.wrap,.prbar.wrap{background:#1F2937}.pr.vase,.prbar.vase{background:#0369A1}
+.prbars{display:flex;gap:8px;flex-wrap:wrap}
+.prbar{flex:1 1 140px;color:#fff;border-radius:12px;padding:8px 14px;display:flex;flex-direction:column;gap:1px}
+.prbar b{font-size:1.02rem;font-weight:800;text-transform:uppercase;letter-spacing:.04em}
+.prbar small{color:#fff;font-size:.86rem}
