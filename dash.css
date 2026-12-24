@@ -1079,3 +1079,56 @@ mark.pr{padding:1px 7px;border-radius:6px;white-space:nowrap}
 .prbar{flex:1 1 140px;color:#fff;border-radius:12px;padding:8px 14px;display:flex;flex-direction:column;gap:1px}
 .prbar b{font-size:1.02rem;font-weight:800;text-transform:uppercase;letter-spacing:.04em}
 .prbar small{color:#fff;font-size:.86rem}
+
+/* 2026-12-24: the shop's own photo of the arrangement is the order's picture once there is one */
+button.pic{padding:0;width:100%;position:relative;font:inherit;text-align:left}
+.pic.real img{min-height:120px;background:#EEF2EF}
+.pictag{position:absolute;left:8px;bottom:8px;background:rgba(13,27,20,.78);color:#fff;font-size:.72rem;font-weight:600;padding:3px 8px;border-radius:999px;letter-spacing:.02em}
+.piclnk{display:inline-block;margin-top:-4px;font-size:.82rem;color:var(--green);text-decoration:underline;text-underline-offset:2px}
+.tkpic.real,.ppic.real{outline:2px solid var(--leaf);outline-offset:-2px}
+
+/* 2026-12-24: Invoices tab (the invoice page itself is styled by invoice_doc.js) */
+.ivhead{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.ivhead h1{font-family:var(--display);font-weight:700;font-size:1.55rem;color:var(--ink);letter-spacing:-.022em}
+.ivback{border:0;background:none;color:var(--green);font:inherit;font-weight:600;cursor:pointer;padding:6px 4px;order:-1;flex-basis:100%;text-align:left}
+.ivstats{max-width:560px}
+.ivlist{display:grid;gap:8px}
+.ivrow{display:flex;justify-content:space-between;gap:14px;align-items:center;text-align:left;font:inherit;color:var(--ink);background:var(--white);border:1px solid var(--line);border-radius:12px;padding:12px 14px;cursor:pointer;box-shadow:0 1px 1px rgba(13,27,20,.04)}
+.ivrow:hover{border-color:var(--green)}
+.ivr1{display:grid;gap:2px;min-width:0}.ivr1 b{font-size:1.02rem;overflow-wrap:anywhere}.ivr1 small,.ivr2 small{color:var(--mute);font-size:.82rem}
+.ivr2{display:grid;justify-items:end;gap:3px;flex:none}.ivr2 b{font-size:1.05rem;font-variant-numeric:tabular-nums}
+.ivst{display:inline-block;border-radius:999px;padding:2px 10px;font-size:.74rem;font-weight:700;letter-spacing:.03em;white-space:nowrap}
+.ivst.ok{background:var(--mint);color:var(--green)}.ivst.warn{background:var(--warn-bg);color:var(--warn)}.ivst.bad{background:var(--bad-bg);color:var(--bad)}.ivst.off{background:#EEF0EF;color:var(--mute)}
+.ivempty{display:grid;gap:8px;justify-items:start;padding:22px}
+.ivgrid{display:grid;grid-template-columns:minmax(0,500px) minmax(0,1fr);gap:18px;align-items:start}
+.ivform{display:grid;gap:10px}.ivform h3{font-size:.78rem;letter-spacing:.08em;text-transform:uppercase;color:var(--mute);margin-top:8px}.ivform h3:first-child{margin-top:0}
+.ivf{display:grid;gap:4px;min-width:0}.ivf>span{font-size:.8rem;color:var(--mute);font-weight:500}
+.ivform .in{width:100%;min-width:0;min-height:42px;box-sizing:border-box}
+.ivtwo{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:start}.ivthree{grid-template-columns:1fr 1fr 1fr}
+.ivpays{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.ivpay{display:grid;gap:3px;text-align:left;font:inherit;color:var(--ink);background:var(--white);border:1.5px solid var(--line);border-radius:12px;padding:10px 12px;cursor:pointer}
+.ivpay small{color:var(--mute);font-size:.8rem;line-height:1.3}.ivpay.on{border-color:var(--green);background:var(--mint)}
+.ivline{display:grid;gap:6px;padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--ivory)}
+.ivnums{display:flex;gap:8px;align-items:flex-end}.ivnums>span{display:grid;gap:2px}.ivnums small{font-size:.74rem;color:var(--mute)}
+.ivq{width:84px}.ivp\${width:130px}
+.ivsugg{display:flex;gap:6px;flex-wrap:wrap}.ivsugg:empty{display:none}
+.ivsugg button{font:inherit;font-size:.82rem;border:1px solid var(--line);background:var(--white);border-radius:999px;padding:4px 10px;cursor:pointer}.ivsugg button:hover{border-color:var(--green)}.ivsugg small{color:var(--mute)}
+.ivdue{margin-top:2px}.ivdue .chip{padding:3px 9px;font-size:.78rem}
+.ivok{display:flex;gap:10px;align-items:flex-start;line-height:1.35;cursor:pointer;font-size:.9rem}.ivok[hidden]{display:none}
+.ivtot{display:flex;gap:6px 16px;flex-wrap:wrap;align-items:baseline;justify-content:flex-end;color:var(--mute);font-size:.88rem;border-top:1px solid var(--line);padding-top:10px}
+.ivtot b{color:var(--ink);font-variant-numeric:tabular-nums}.ivtot .big{font-size:1.1rem;color:var(--ink)}.ivtot .big b{font-size:1.25rem}
+.ivsave .btn{min-height:46px;flex:1 1 auto;font-size:.95rem}
+.ivside{display:grid;gap:6px;position:sticky;top:12px}
+.ivprev{background:#efe6e1;border-radius:14px;padding:16px;overflow:hidden}.ivprev.solo{padding:22px 14px}
+.ivbar{display:grid;gap:10px}.ivsay{display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-weight:500}
+.ivwarn{background:var(--bad-bg);color:var(--bad);border-radius:10px;padding:9px 12px;font-weight:600}
+.ivways{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px}.ivways .btn{min-height:46px}
+.ivtx{display:grid;gap:10px}.ivtx2{display:grid;grid-template-columns:1.2fr 1fr;gap:8px}.ivtx .in{width:100%;min-width:0;box-sizing:border-box}
+.ivfrom summary{cursor:pointer;color:var(--green);font-weight:600;font-size:.9rem;margin-bottom:6px}.ivfrom .in{margin-bottom:6px}
+.ivpick{display:grid;gap:4px;max-height:190px;overflow:auto}
+.ivp{display:flex;justify-content:space-between;gap:10px;align-items:baseline;font:inherit;text-align:left;background:var(--white);border:1px solid var(--line);border-radius:10px;padding:7px 10px;cursor:pointer;color:var(--ink)}
+.ivp:hover{border-color:var(--green)}.ivp small{color:var(--mute)}
+#printbox{display:none}
+@media (max-width:1199px){.ivgrid{grid-template-columns:1fr}.ivside{position:static}}
+@media (max-width:640px){.ivtwo,.ivthree,.ivpays,.ivtx2{grid-template-columns:1fr}.ivprev{padding:8px;margin:0 -6px}.ivprev.solo{padding:10px 6px}.ivacts .btn{flex:1 1 44%;justify-content:center;min-height:42px}.ivrow{padding:11px 12px}}
+@media print{html.printing body>*:not(#printbox){display:none!important}html.printing #printbox{display:block}html.printing,html.printing body{background:#fff!important;overflow:visible!important;height:auto!important}@page{margin:9mm}}

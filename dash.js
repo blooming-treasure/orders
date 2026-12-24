@@ -238,7 +238,7 @@ function shell() {
   // The sidebar is in named groups (2026-12-04): each section's `order` puts it under its heading. It scrolls by
   // itself on a short screen and folds to icons with the button at its foot (kept per browser).
   const PRIMARY = ["today", "chat", "orders", "deliveries"];
-  const GROUPS = [["Workspace", ["today", "prep", "orders", "allorders", "neworder", "deliveries", "register"]], ["Communication", ["chat", "messages", "customers"]], ["Business", ["reports", "ads"]], ["Creative tools", ["@card", "@ribbon"]], ["Management", ["team", "activity"]]];
+  const GROUPS = [["Workspace", ["today", "prep", "orders", "allorders", "neworder", "deliveries", "register", "invoices"]], ["Communication", ["chat", "messages", "customers"]], ["Business", ["reports", "ads"]], ["Creative tools", ["@card", "@ribbon"]], ["Management", ["team", "activity"]]];
   const place = id => { const g = GROUPS.findIndex(x => x[1].includes(id)); return g < 0 ? 900 : (g + 1) * 100 + 1 + GROUPS[g][1].indexOf(id); };
   const navs = Object.entries(views).filter(([, v]) => (isOwner() || !v.owner) && (!v.shopPc || ON_SHOP_PC)).map(([id, v]) => [id, el("button", { class: "nav", type: "button", "data-v": id, title: v.title, style: "order:" + place(id), onclick: () => go(id) }, icon(v.icon || id, 20), el("span", {}, v.title))]);
   const heads = GROUPS.filter(([, ids]) => ids.some(id => id[0] === "@" ? ON_SHOP_PC : navs.some(n => n[0] === id))).map(([name]) => el("div", { class: "navh", style: "order:" + (GROUPS.findIndex(g => g[0] === name) + 1) * 100, "aria-hidden": "true" }, el("span", {}, name)));
@@ -344,6 +344,7 @@ function goBack() {
   if (route.order || route.customer) return closeDrawer();                         // an open order or customer
   if (route.view === "deliveries" && D.full) { D.full = false; return show(); }      // the full-screen map
   if (route.view === "deliveries" && D.pane === "draft") { D.pane = "queue"; return show(); }      // a route draft -> the queue (the draft is kept)
+  if (route.view === "invoices" && IV.mode !== "list") return IV.mode === "form" && IV.edit && IV.cur ? (IV.f = null, IV.edit = null, IV.mode = "doc", show()) : invList();      // an invoice or its form -> all invoices
   if (route.view === "chat" && PHONE.matches && X.phone) { X.phone = ""; X.thread = null; X.files = []; return show(); }      // a conversation -> all texts
   if (trail.length > 1) return history.back();                                     // the screen before
   if (route.view !== "today") go("today");
@@ -389,8 +390,23 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 // ------------------------------------------------------------------------------------------ cards
 const againWhy = o => [o.again.why, o.again.note].filter(Boolean).join(": ");      // why it is delivered again
 const thumb = (u, w) => !safeUrl(u) ? "" : /[?&]width=\d+/.test(u) ? u.replace(/width=\d+/, "width=" + w) : u + (u.includes("?") ? "&" : "?") + "width=" + w;      // the store's picture, small
+// The picture of an order (owner 2026-12-24): the shop's own newest photo of the REAL arrangement as soon as one is added
+// (`o.bloom`, a private file: fetched once per visit, and already here for a photo added on this device); the picture
+// from the website (or wherever the order came from) until then.
+function realPic(img, path, fallback) {
+  if (blobUrls.has(path)) { img.src = blobUrls.get(path); return img; }
+  if (fallback) img.src = fallback;
+  mediaUrl(path).then(u => { img.src = u; }).catch(() => {});      // not available: the store's picture stays
+  return img;
+}
+function orderPic(o, w, cls) {
+  const store = thumb(o.image, w);
+  if (!o.bloom && !store) return null;
+  const img = el("img", { class: cls + (o.bloom ? " real" : ""), alt: "", loading: "lazy", draggable: "false", ...(o.bloom ? {} : { src: store }) });
+  return o.bloom ? realPic(img, o.bloom, store) : img;
+}
 function card(o, slim, drag) {
-  const d = o.delivery, step = nextStep(o), bad = o.problem || o.issue || notOut(o), pic = thumb(o.image, 120);
+  const d = o.delivery, step = nextStep(o), bad = o.problem || o.issue || notOut(o), pic = orderPic(o, 120, "tkpic");
   if (slim) return el("div", { class: "tk slim", role: "button", tabindex: 0, onclick: () => openOrder(o.id) }, el("span", { class: "tags" }, chTag(o)), el("b", {}, el("span", { class: "nm" }, who(o) || o.buyer || "No name")), el("small", {}, [o.arrangement, o.fulfil === "pickup" && "pickup"].filter(Boolean).join(" · ")));
   return el("div", { class: "tk" + (bad ? " bad" : ""), "data-id": o.id, role: "button", tabindex: 0, onclick: () => openOrder(o.id),
       draggable: drag ? "true" : null, ondragstart: drag ? e => todayDrag(e, o) : null, ondragend: drag ? () => todayDrag(null) : null },
@@ -399,7 +415,7 @@ function card(o, slim, drag) {
       el("span", { class: "when" }, [(T.day === "today" && o.due_date === home.today) || isDate(T.day) ? "" : dayLabel(o.due_date), o.due_window].filter(Boolean).join(" · "))),
     // owner 2026-11-30: the person first, highlighted; what they are getting under it
     // the store's picture (when there is one) sits beside the name and the arrangement, so the tags keep the full width
-    (lines => pic ? el("div", { class: "tkhead" }, el("div", {}, lines), el("img", { class: "tkpic", src: pic, alt: "", loading: "lazy", draggable: "false" })) : lines)([
+    (lines => pic ? el("div", { class: "tkhead" }, el("div", {}, lines), pic) : lines)([
       el("b", {}, el("span", { class: "nm" }, who(o) || o.buyer || "No name")),
       el("small", {}, [o.arrangement || "Order", [o.city, o.zip].filter(Boolean).join(" ")].filter(Boolean).join(" · "))]),
     o.again && el("small", { class: "rdwhy" }, againWhy(o)),
@@ -563,9 +579,9 @@ views.today = { title: "Today", mount(box) {
   }
   if (!narrow && T.view === "prod") {      // what to make, large: for a screen by the work table
     const make = shown.filter(o => ["received", "preparing"].includes(o.status)).sort((a, b) => (b.status === "preparing") - (a.status === "preparing") || urg(a, b)), full = document.body.classList.contains("prodfull");
-    const pcard = o => { const step = nextStep(o), by = deadline(o), pic = thumb(o.image, 360), items = (o.items && o.items.length ? o.items : [{ name: o.arrangement || "Order", qty: 1 }]).filter(it => !/^(tip|gratuity)$/i.test(String(it.name || "").trim()));
+    const pcard = o => { const step = nextStep(o), by = deadline(o), pic = orderPic(o, 360, "ppic"), items = (o.items && o.items.length ? o.items : [{ name: o.arrangement || "Order", qty: 1 }]).filter(it => !/^(tip|gratuity)$/i.test(String(it.name || "").trim()));
       return el("div", { class: "pcard" + (pic ? "" : " nopic") + (o.status === "preparing" ? " on" : "") + (hot(o) ? " bad" : ""), "data-id": o.id, role: "button", tabindex: 0, onclick: () => openOrder(o.id) },
-        pic && el("img", { class: "ppic", src: pic, alt: "", loading: "lazy" }),
+        pic,
         el("div", { class: "pm" },
           el("div", { class: "tags" }, el("span", { class: "dq-t" + (by ? " timed" : o.due_window || o.fulfil === "pickup" ? "" : " none") }, by ? "By " + hourName(by) : o.due_window || (o.fulfil === "pickup" ? "Pickup" : "No time set")), stPill(o), chTag(o),
             o.fulfil === "pickup" && el("span", { class: "tag pk" }, "Pickup"), o.tone === "quiet" && el("span", { class: "tag q" }, "Sympathy"), o.banner && el("span", { class: "tag bn" }, o.banner.printed ? "Banner printed ✓" : "Banner: " + (o.banner.text || "see notes")),
@@ -2064,6 +2080,239 @@ function dcDraft(driverId, add) {
 }
 function dcCloseDraft() { D.plan.driver = ""; D.plan.ids = null; D.plan.legs = null; D.pane = "queue"; D.focus = ""; D.fit++; show(); }
 
+// ------------------------------------------------------------------------------------------ invoices (2026-12-24)
+// Owner: "an Invoice generator tab ... custom invoices either cash or online ... a beautifully designed template ...
+// send that invoice to someone so they can pay using the link ... send it to a number or select a user from the texts".
+// An invoice is its own record, NOT an order: nothing lands on the board and nobody is messaged because of it.
+//   ONLINE    = the shop PC makes a Shopify pay link (the card is typed on Shopify's page, never here); paid there =
+//               paid here, by itself.           IN PERSON = cash / card reader / Zelle / check: somebody marks it paid.
+// The page itself is drawn by invoice_doc.js (shared with the customer's page, /pages/invoice#<link>).
+const IV = { rows: null, sums: null, q: "", show: "all", mode: "list", cur: null, f: null, edit: null, timer: 0, busy: false, sugg: -1 };
+const INV_SITE = "https://bloomingtreasure.com/pages/invoice#";
+const blankInvoice = () => ({ to_name: "", company: "", phone: "", email: "", title: "", date: shopToday(), due: "", items: [{ name: "", note: "", qty: 1, price: "" }],
+  fee: "", fee_name: "Delivery", discount: "", tax: true, notes: "", pay: "online" });
+const invNo = n => String(n || "").replace(/^INV-/, "#");
+const invLink = inv => INV_SITE + inv.token;
+const invFirst = name => String(name || "").trim().split(/\s+/)[0] || "";
+const two = n => (Math.round(n * 100) / 100).toFixed(2);
+// The same sums the database makes: 6% Maryland tax on the lines after the discount; delivery / service is not taxed.
+function invTotals(f) {
+  const sub = f.items.reduce((a, i) => a + Math.round(num(i.price) * Math.max(1, parseInt(i.qty) || 1) * 100) / 100, 0), off = Math.min(sub, num(f.discount)), fee = num(f.fee);
+  const tax = f.tax ? Math.round((sub - off) * 6) / 100 : 0;
+  return { subtotal: two(sub), discount: two(off), fee: two(fee), tax: two(tax), total: two(sub - off + tax + fee) };
+}
+// what invoice_doc.js draws: from a saved invoice, or from the form while it is being typed
+const invView = inv => ({ number: inv.number, state: inv.state, pay: inv.pay, date: inv.form.date, due: inv.form.due, title: inv.form.title, to_name: inv.form.to_name, company: inv.form.company,
+  items: inv.form.items, fee_name: inv.form.fee_name, tax_on: inv.form.tax, notes: inv.form.notes, totals: inv.totals, pay_url: inv.pay_url, link_state: inv.link_state, paid: inv.paid });
+const invDraft = (f, number) => ({ number: number || "INV-…", state: "open", pay: f.pay, date: f.date, due: f.due, title: f.title.trim(), to_name: f.to_name.trim() || "Customer name", company: f.company.trim(),
+  items: f.items.filter(i => i.name.trim() || num(i.price)).map(i => ({ name: i.name.trim() || "Item", note: i.note.trim(), qty: Math.max(1, parseInt(i.qty) || 1), price: two(num(i.price)) })),
+  fee_name: f.fee_name.trim() || "Delivery", tax_on: f.tax, notes: f.notes.trim(), totals: invTotals(f), pay_url: null, link_state: "", paid: null });
+const invState = r => r.state === "paid" ? ["Paid", "ok"] : r.state === "void" ? ["Cancelled", "off"] : r.due && r.due < shopToday() ? ["Past due", "bad"] : ["Waiting", "warn"];
+const invInApp = /BTOrdersApp/.test(navigator.userAgent);
+
+async function loadInvoices() {
+  try { const r = await call("dash_invoices", { p_q: IV.q }); IV.rows = r.rows || []; IV.sums = r; } catch (e) { IV.rows = IV.rows || []; toast(e.message, true); }
+  if (route.view === "invoices" && IV.mode === "list") views.invoices.update();
+}
+// One invoice, looked at again by itself while something is still on its way: the pay link being made (every 3 s),
+// or a ready link waiting for the customer to pay (every 15 s).
+async function loadInvoice(id, quiet) {
+  clearTimeout(IV.timer);
+  try { const r = await call("dash_invoice", { p_id: id }); if (!r) throw new Error("That invoice is not here any more."); invShow(r, quiet); }
+  catch (e) { if (!quiet) { toast(e.message, true); invList(); } }
+}
+function invShow(inv, quiet) {
+  if (IV.mode !== "doc" && quiet) return;                      // the person went elsewhere meanwhile
+  const same = IV.cur && IV.cur.id === inv.id && JSON.stringify(IV.cur) === JSON.stringify(inv);
+  IV.cur = inv; IV.mode = "doc";
+  if (IV.rows) { const i = IV.rows.findIndex(r => r.id === inv.id); if (i >= 0) IV.rows[i] = { ...IV.rows[i], state: inv.state, total: inv.total, link_state: inv.link_state, paid: inv.paid, sent_n: inv.sent_n }; }
+  if (route.view === "invoices" && !same) views.invoices.update();
+  clearTimeout(IV.timer);
+  const wait = inv.state !== "open" || inv.pay !== "online" ? (inv.link_state === "drop" || inv.link_state === "working" ? 4000 : 0) : ["wanted", "working"].includes(inv.link_state) ? 3000 : inv.link_state === "ready" ? 15000 : 0;
+  if (wait) IV.timer = setTimeout(() => { if (route.view === "invoices" && IV.mode === "doc" && IV.cur && IV.cur.id === inv.id && !document.hidden) loadInvoice(inv.id, true); else if (IV.cur && IV.cur.id === inv.id && IV.mode === "doc") invShow(IV.cur, true); }, wait);
+}
+function invList() { clearTimeout(IV.timer); IV.mode = "list"; IV.cur = null; IV.f = null; IV.edit = null; if (route.view === "invoices") { views.invoices.update(); scrollTo(0, 0); } loadInvoices(); }
+function invNew(from) { IV.f = from ? JSON.parse(JSON.stringify({ ...blankInvoice(), ...from.form, pay: from.pay, phone: from.form.phone ? phoneNice(from.form.phone) : "" })) : blankInvoice(); IV.edit = from ? from.id : null; IV.mode = "form"; clearTimeout(IV.timer); views.invoices.update(); scrollTo(0, 0); }
+async function invDo(action, arg, okText) {
+  if (IV.busy || !IV.cur) return;
+  IV.busy = true;
+  try { const r = await call("dash_invoice_do", { p_id: IV.cur.id, p_action: action, p_arg: arg || {} }); if (okText) toast(okText); invShow(r); return r; }
+  catch (e) { toast(e.message, true); } finally { IV.busy = false; }
+}
+async function invSave() {
+  if (IV.busy) return;
+  const f = IV.f, items = f.items.filter(i => i.name.trim() || num(i.price));
+  if (!f.to_name.trim()) return toast("Add who the invoice is for", true);
+  if (!items.length || items.some(i => !i.name.trim() || !(num(i.price) >= 0) || String(i.price).trim() === "")) return toast("Each line needs a name and a price", true);
+  const ph = f.phone.trim() ? usPhone(f.phone) : "";
+  if (f.phone.trim() && !ph) return toast("The mobile number needs 10 digits", true);
+  if (f.due && f.due < f.date) return toast("The due date is before the invoice date", true);
+  const form = { ...f, phone: ph, items: items.map(i => ({ name: i.name.trim(), note: i.note.trim(), qty: Math.max(1, parseInt(i.qty) || 1), price: two(num(i.price)) })),
+    fee: two(num(f.fee)), discount: two(num(f.discount)) };
+  IV.busy = true; views.invoices.update();
+  try { const r = await call("dash_invoice_save", { p_id: IV.edit, p_form: form }); IV.f = null; IV.edit = null; IV.busy = false; toast(r.pay === "online" ? "Saved. The pay link is being made." : "Invoice saved."); invShow(r); scrollTo(0, 0); loadInvoices(); }
+  catch (e) { IV.busy = false; views.invoices.update(); toast(e.message, true); }
+}
+// The printed copy: the invoice alone on the page (everything else is hidden while printing). The iPhone app cannot
+// print a page itself, so there the customer's copy opens in the phone's browser, which has its own Print button.
+function invPrint(inv) {
+  if (invInApp) { window.open(invLink(inv), "_blank", "noopener"); return; }
+  const box = el("div", { id: "printbox" }, invoiceDoc(invView(inv), {}));
+  const done = () => { document.documentElement.classList.remove("printing"); box.remove(); removeEventListener("afterprint", done); };
+  document.body.append(box); document.documentElement.classList.add("printing"); addEventListener("afterprint", done);
+  setTimeout(() => { try { window.print(); } catch (e) { done(); toast("This device cannot print from here. Use Copy link and open it in a browser.", true); } }, 120);
+  setTimeout(done, 120000);
+}
+function invPaidBox(inv) {
+  const pick = how => { m.remove(); invDo("paid", { how }, "Marked paid."); };
+  const m = modal("How was it paid?", el("p", { class: "sub", style: "margin:0" }, `${invNo(inv.number)} · ${inv.form.to_name} · ${money(inv.total)}. This only records the payment: no card is charged from here.`
+      + (inv.pay === "online" ? " The online pay link stops working." : "")),
+    el("div", { class: "ivways" }, [["cash", "Cash"], ["card reader", "Card reader"], ["zelle", "Zelle"], ["check", "Check"], ["other", "Other"]].map(([k, t]) => B(t, () => pick(k), "q"))),
+    el("div", { class: "acts" }, B("No, go back", () => m.remove(), "q")));
+}
+// "Text it": to the number on the invoice, a number typed here, or someone picked from the Texts conversations.
+// The text is written for you (with the link) and can be changed before it goes. It leaves from the shop's number.
+function invTextBox(inv) {
+  const link = invLink(inv), paid = inv.state === "paid";
+  const write = first => `Hi${first ? " " + first : ""}, this is Blooming Treasure. ` + (paid ? `Thank you for your payment! Here is your receipt for ${money(inv.total)}: ${link}`
+    : inv.pay === "online" ? `Here is your invoice ${invNo(inv.number)} for ${money(inv.total)}. You can view it and pay securely here: ${link} Thank you!`
+    : `Here is your invoice ${invNo(inv.number)} for ${money(inv.total)}: ${link} You can pay at the shop or on delivery. Thank you!`);
+  const threads = (chats && chats.threads) || [], known = ph => threads.some(t => t.phone === ph);
+  const tel = el("input", { class: "in", type: "tel", inputmode: "tel", autocomplete: "off", placeholder: "Mobile number, e.g. 443 555 0123", "aria-label": "Mobile number", value: inv.form.phone ? phoneNice(inv.form.phone) : "" });
+  const name = el("input", { class: "in", autocomplete: "off", placeholder: "Their first name", "aria-label": "Their first name", value: invFirst(inv.form.to_name) });
+  const body = el("textarea", { class: "in", rows: 5, maxlength: 600, "aria-label": "The text" }); body.value = write(name.value.trim()); let mine = false;
+  const ok = el("input", { type: "checkbox", id: "iv-ok" }), okRow = el("label", { for: "iv-ok", class: "ivok" }, ok, el("span", {}, "They asked me to text them at this number"));
+  const sync = () => { okRow.hidden = known(usPhone(tel.value)); if (!mine) body.value = write(name.value.trim()); };
+  tel.oninput = sync; name.oninput = sync; body.oninput = () => { mine = true; };
+  const find = el("input", { class: "in", type: "search", placeholder: "Search your Texts conversations", "aria-label": "Search your Texts conversations" }), list = el("div", { class: "ivpick" });
+  const drawList = () => { const q = find.value.trim().toLowerCase(), dg = q.replace(/\D/g, "");
+    const ts = (!q ? threads : threads.filter(t => (t.name || "").toLowerCase().includes(q) || (dg.length >= 3 && String(t.phone).includes(dg)))).slice(0, 6);
+    list.replaceChildren(...(ts.length ? ts.map(t => el("button", { type: "button", class: "ivp", onclick: () => { tel.value = phoneNice(t.phone); name.value = invFirst(/\d{4}/.test(t.name || "") ? "" : t.name); sync(); tel.focus(); } },
+      el("b", {}, t.name || phoneNice(t.phone)), el("small", {}, phoneNice(t.phone)))) : [el("small", { class: "sub" }, threads.length ? "No conversation matches." : "No Texts conversations yet.")])); };
+  find.oninput = drawList; drawList();
+  let sending = false;
+  const send = async () => {
+    const ph = usPhone(tel.value), text = body.value.trim();
+    if (!ph) { tel.focus(); return toast("Type the 10-digit mobile number", true); }
+    if (!text.includes(link)) return toast("The link is missing from the text: put it back, or close and open this box again", true);
+    if (!known(ph) && !ok.checked) { try { await call("dash_chat_send", { p_phone: ph, p_body: text }); } catch (e) {
+        if (/has not texted the shop/.test(e.message)) { okRow.hidden = false; return toast("Tick the box first: only text someone who asked you to", true); } return toast(e.message, true); }
+    } else {
+      if (sending) return; sending = true;
+      try { if (!known(ph)) await call("dash_chat_invite", { p_phone: ph, p_name: name.value.trim() }); await call("dash_chat_send", { p_phone: ph, p_body: text }); }
+      catch (e) { sending = false; return toast(e.message, true); }
+    }
+    m.remove(); toast("Sent to " + phoneNice(ph) + ". It leaves from the shop's number in a few seconds.");
+    invDo("sent", { phone: ph, name: name.value.trim() });
+  };
+  const m = modal(paid ? "Text the receipt" : "Text this invoice",
+    el("div", { class: "ivtx" }, el("div", { class: "ivtx2" }, tel, name), okRow,
+      el("details", { class: "ivfrom", open: !inv.form.phone || null }, el("summary", {}, "Or pick someone from Texts"), find, list),
+      body, el("small", { class: "sub" }, "It goes from the shop's number, (443) 594-6464, between 7am and 9pm. The first text a number ever gets from the shop ends with the usual “Reply STOP” line.")),
+    el("div", { class: "acts" }, B("Send text", send, "p"), B("No, go back", () => m.remove(), "q")));
+  sync();
+}
+
+views.invoices = { title: "Invoices", icon: "invoice", mount(box) { this.box = box; if (IV.mode === "list") loadInvoices(); }, update() {
+  const box = this.box;
+  if (IV.mode === "form" && IV.f) return this.form(box);
+  if (IV.mode === "doc" && IV.cur) return this.doc(box);
+  // ---- the list
+  const rows = IV.rows, s = IV.sums || {}, shown = !rows ? [] : rows.filter(r => IV.show === "all" || (IV.show === "open" ? r.state === "open" : r.state === IV.show));
+  const chip = (k, t) => el("button", { type: "button", class: "chip" + (IV.show === k ? " on" : ""), "aria-pressed": String(IV.show === k), onclick: () => { IV.show = k; this.update(); } }, t);
+  keepFocus(box, () => box.replaceChildren(
+    el("div", { class: "ivhead" }, el("h1", {}, "Invoices"), B("+ New invoice", () => invNew(), "p")),
+    el("div", { class: "stats ivstats" },
+      el("div", { class: "stat" }, el("small", {}, "Waiting to be paid"), el("b", {}, money(s.open_total || 0)), el("small", {}, `${s.open_n || 0} invoice${s.open_n === 1 ? "" : "s"}`)),
+      el("div", { class: "stat" }, el("small", {}, "Paid, last 30 days"), el("b", {}, money(s.paid_30 || 0)))),
+    el("div", { class: "row" }, this.q || (this.q = el("input", { class: "in grow", type: "search", placeholder: "Name, company or invoice number", "aria-label": "Search invoices", value: IV.q,
+        oninput: e => { IV.q = e.target.value.trim(); clearTimeout(this.t); this.t = setTimeout(loadInvoices, 350); } })),
+      el("div", { class: "chips" }, chip("all", "All"), chip("open", "Waiting"), chip("paid", "Paid"), chip("void", "Cancelled"))),
+    !rows ? el("div", { class: "card empty" }, "Loading…")
+    : !shown.length ? el("div", { class: "card ivempty" }, el("b", {}, rows.length ? "Nothing here." : "No invoices yet."),
+        el("p", { class: "sub" }, "Make one for anything that is not a normal order: an event, a wedding deposit, a business account, a custom job. Send it by text with a link to pay, or take cash."), !rows.length && B("+ New invoice", () => invNew(), "p"))
+    : el("div", { class: "ivlist" }, shown.map(r => { const [t, c] = invState(r);
+        return el("button", { type: "button", class: "ivrow", "data-id": r.id, onclick: () => { IV.mode = "doc"; IV.cur = null; loadInvoice(r.id); } },
+          el("span", { class: "ivr1" }, el("b", {}, r.to_name || "No name"), el("small", {}, [invNo(r.number), r.title || r.company, fmtDate(r.date)].filter(Boolean).join(" · "))),
+          el("span", { class: "ivr2" }, el("b", {}, money(r.total)), el("span", { class: "ivst " + c }, t),
+            el("small", {}, r.pay === "online" ? "Online" + (r.state === "open" && r.sent_n ? " · sent" : "") : "In person"))); }))));
+}, form(box) {
+  const f = IV.f, edit = !!IV.edit;
+  const prev = el("div", { class: "ivprev" }), tot = el("div", { class: "ivtot" });
+  const paint = () => { const t = invTotals(f);
+    tot.replaceChildren(el("span", {}, "Subtotal ", el("b", {}, money(t.subtotal))), Number(t.discount) > 0 && el("span", {}, "Discount ", el("b", {}, "− " + money(t.discount))), Number(t.fee) > 0 && el("span", {}, (f.fee_name.trim() || "Delivery") + " ", el("b", {}, money(t.fee))),
+      f.tax && el("span", {}, "Tax 6% ", el("b", {}, money(t.tax))), el("span", { class: "big" }, "Total ", el("b", {}, money(t.total))));
+    prev.replaceChildren(invoiceDoc(invDraft(f, edit && IV.cur ? IV.cur.number : ""), {})); };
+  let pt = 0; const later = () => { clearTimeout(pt); pt = setTimeout(paint, 140); };
+  const inp = (key, attrs, obj = f) => el("input", { class: "in", autocomplete: "off", value: obj[key], oninput: e => { obj[key] = e.target.value; later(); }, ...attrs });
+  const lab = (text, node, cls = "") => el("label", { class: "ivf " + cls }, el("span", {}, text), node);
+  const payBtn = (k, t, sub) => el("button", { type: "button", class: "ivpay" + (f.pay === k ? " on" : ""), "aria-pressed": String(f.pay === k), onclick: () => { f.pay = k; this.form(box); } }, el("b", {}, t), el("small", {}, sub));
+  const lines = f.items.map((it, n) => { const sugg = el("div", { class: "ivsugg" });
+    const nameIn = inp("name", { placeholder: "What it is, e.g. Bridal bouquet", "aria-label": "Line " + (n + 1) + " name", maxlength: 120, oninput: e => { it.name = e.target.value; later();
+      const hits = catFind(it.name).filter(p => !p.plain).slice(0, 4);
+      sugg.replaceChildren(...hits.map(p => { const v = (p.v && p.v[0]) || []; return el("button", { type: "button", onclick: () => { it.name = p.t + (v[0] && p.v.length > 1 ? " - " + v[0] : ""); if (v[1]) it.price = v[1]; this.form(box); } }, p.t, v[1] && el("small", {}, " " + money(v[1]))); })); } }, it);
+    return el("div", { class: "ivline" }, nameIn,
+      inp("note", { placeholder: "Details (optional)", "aria-label": "Line " + (n + 1) + " details", maxlength: 200, class: "in ivnote" }, it),
+      el("div", { class: "ivnums" }, el("span", { class: "ivq" }, el("small", {}, "Qty"), inp("qty", { type: "number", min: 1, max: 999, inputmode: "numeric", "aria-label": "Line " + (n + 1) + " quantity" }, it)),
+        el("span", { class: "ivp$" }, el("small", {}, "Price each"), inp("price", { inputmode: "decimal", placeholder: "0.00", "aria-label": "Line " + (n + 1) + " price" }, it)),
+        f.items.length > 1 && B("Remove", () => { f.items.splice(n, 1); this.form(box); }, "s q", { "aria-label": "Remove line " + (n + 1) })), sugg); });
+  const dueChip = (t, days) => el("button", { type: "button", class: "chip", onclick: () => { f.due = days == null ? "" : new Date(new Date(f.date + "T12:00:00").getTime() + days * 864e5).toISOString().slice(0, 10); this.form(box); } }, t);
+  const taxBox = el("input", { type: "checkbox", id: "iv-tax", checked: f.tax || null, onchange: e => { f.tax = e.target.checked; later(); } });
+  const notes = el("textarea", { class: "in", rows: 3, maxlength: 700, placeholder: "A note on the invoice (optional): what the deposit covers, when the rest is due…", "aria-label": "Note on the invoice", oninput: e => { f.notes = e.target.value; later(); } }); notes.value = f.notes;
+  catLoad().catch(() => {});
+  keepFocus(box, () => box.replaceChildren(
+    el("div", { class: "ivhead" }, el("h1", {}, edit ? "Change invoice " + invNo(IV.cur && IV.cur.number) : "New invoice"),
+      B("Cancel", async () => { if (f.to_name.trim() || f.items.some(i => i.name.trim())) { if (!await ask("Leave without saving this invoice?", "Yes, leave")) return; } edit && IV.cur ? (IV.f = null, IV.edit = null, invShow(IV.cur), views.invoices.update()) : invList(); }, "q")),
+    el("div", { class: "ivgrid" },
+      el("div", { class: "ivform card" },
+        el("h3", {}, "How will it be paid?"),
+        el("div", { class: "ivpays" }, payBtn("online", "Online, with a pay link", "They pay by card from the link you send. It marks itself paid."), payBtn("person", "In person", "Cash, card reader, Zelle or check. You mark it paid.")),
+        el("h3", {}, "Who is it for?"),
+        el("div", { class: "ivtwo" }, lab("Name", inp("to_name", { placeholder: "Dana Hartley", maxlength: 80, id: "iv-name" })), lab("Company (optional)", inp("company", { maxlength: 80 }))),
+        el("div", { class: "ivtwo" }, lab("Mobile (to text it)", inp("phone", { type: "tel", inputmode: "tel", placeholder: "443 555 0123" })), lab("Email (optional)", inp("email", { type: "email", inputmode: "email" }))),
+        el("h3", {}, "The invoice"),
+        lab("What it is for (shows as a headline, optional)", inp("title", { placeholder: "Flowers for the Hartley wedding", maxlength: 80 })),
+        el("div", { class: "ivtwo" }, lab("Invoice date", inp("date", { type: "date" })),
+          el("div", { class: "ivf" }, el("span", {}, "Due (empty = on receipt)"), inp("due", { type: "date", "aria-label": "Due date" }), el("div", { class: "chips ivdue" }, dueChip("On receipt", null), dueChip("7 days", 7), dueChip("14 days", 14), dueChip("30 days", 30)))),
+        el("h3", {}, "Lines"), lines, B("+ Add a line", () => { if (f.items.length >= 20) return toast("20 lines at most", true); f.items.push({ name: "", note: "", qty: 1, price: "" }); this.form(box); }, "q"),
+        el("div", { class: "ivtwo ivthree" }, lab("Discount $", inp("discount", { inputmode: "decimal", placeholder: "0.00" })), lab("Delivery / service $", inp("fee", { inputmode: "decimal", placeholder: "0.00" })),
+          lab("Called", inp("fee_name", { maxlength: 40, placeholder: "Delivery" }))),
+        el("label", { for: "iv-tax", class: "ivok" }, taxBox, el("span", {}, "Add Maryland sales tax (6%) on the lines. Delivery / service is not taxed.")),
+        notes, tot,
+        el("div", { class: "acts ivsave" }, B(IV.busy ? "Saving…" : edit ? "Save the changes" : "Save invoice", invSave, "p", { id: "iv-save" }))),
+      el("div", { class: "ivside" }, el("small", { class: "sub" }, "This is how the customer sees it:"), prev))));
+  paint();
+}, doc(box) {
+  const inv = IV.cur, open = inv.state === "open", online = inv.pay === "online", ls = inv.link_state, sent = inv.sent || [];
+  const say = inv.state === "paid" ? `Paid ${inv.paid && inv.paid.at ? fmtStamp(inv.paid.at) : ""}` + (inv.paid && inv.paid.how ? `, by ${inv.paid.how}` : "") + (inv.paid && inv.paid.order ? ` (Shopify order ${inv.paid.order})` : inv.paid && inv.paid.by ? `, marked by ${inv.paid.by}` : "") + "."
+    : inv.state === "void" ? "Cancelled. The customer's link says so, and nothing can be paid on it."
+    : !online ? "Waiting to be paid in person. Mark it paid when the money is in."
+    : ls === "ready" ? "The pay link is ready. It marks itself paid when the customer pays."
+    : ls === "failed" ? "The pay link could not be made: " + (inv.link_error || "no reason given") : "The shop PC is making the pay link… a few seconds.";
+  const warn = ls === "paid_twice" ? el("div", { class: "ivwarn" }, inv.link_error || "This invoice was also paid by card online. Look at it in Shopify.") : null;
+  const mail = open && inv.form.email ? "mailto:" + inv.form.email + "?subject=" + encodeURIComponent("Your invoice from Blooming Treasure")
+    + "&body=" + encodeURIComponent(`Hi ${invFirst(inv.form.to_name)},\n\nHere is your invoice ${invNo(inv.number)} for ${money(inv.total)}` + (online ? ". You can view it and pay securely here:" : ":") + `\n${invLink(inv)}\n\nThank you!\nBlooming Treasure\n(443) 930-5040`) : "";
+  const acts = el("div", { class: "acts ivacts" },
+    inv.state !== "void" && B(inv.state === "paid" ? "Text the receipt" : "Text it", () => invTextBox(inv), "p", { id: "iv-text" }),
+    inv.state !== "void" && B("Copy link", () => copyText(invLink(inv), "Link"), "q", { id: "iv-copy" }),
+    mail && el("a", { class: "btn q", href: mail }, "Email it"),
+    open && online && ls === "ready" && inv.pay_url && el("a", { class: "btn q", href: inv.pay_url + (inv.pay_url.includes("?") ? "&" : "?") + "skip_shop_pay=true", target: "_blank", rel: "noopener", title: "Opens Shopify's secure pay page so you can type the customer's card for them (a phone payment)." }, "Type their card"),
+    open && B("Mark paid", () => invPaidBox(inv), "q", { id: "iv-paid" }),
+    B(invInApp ? "Open to print" : "Print / PDF", () => invPrint(inv), "q", { id: "iv-print" }),
+    open && ls !== "working" && B("Edit", () => invNew(inv), "q", { id: "iv-edit" }),
+    open && online && ls === "failed" && B("Try the pay link again", () => invDo("retry"), "q"),
+    open && B("Cancel invoice", async () => await ask(`Cancel invoice ${invNo(inv.number)} for ${inv.form.to_name}? Its link will say it was cancelled` + (online ? " and the pay link stops working." : "."), "Yes, cancel it") && invDo("void", {}, "Invoice cancelled."), "q d", { id: "iv-void" }),
+    inv.state === "void" && B("Bring it back", () => invDo("unvoid", {}, "The invoice is open again."), "q"),
+    inv.state === "paid" && !(inv.paid && inv.paid.order) && B("Not paid after all", async () => await ask("Mark this invoice as NOT paid again?", "Yes, not paid") && invDo("unpaid"), "q"));
+  box.replaceChildren(
+    el("div", { class: "ivhead" }, el("button", { type: "button", class: "ivback", onclick: invList }, "‹ All invoices"), el("h1", {}, "Invoice " + invNo(inv.number))),
+    el("div", { class: "ivbar card" }, el("div", { class: "ivsay" }, el("span", { class: "ivst " + invState({ ...inv, due: inv.form.due })[1] }, invState({ ...inv, due: inv.form.due })[0]), el("span", {}, say)),
+      warn, acts,
+      el("small", { class: "sub" }, [`Made ${fmtStamp(inv.at)}${inv.by ? " by " + inv.by : ""}`, sent.length && "texted to " + sent.slice(-3).map(x => (x.name ? x.name + " " : "") + "(…" + x.to + ") " + fmtStamp(x.at)).join("; "),
+        inv.seen_at ? "the customer last opened it " + fmtStamp(inv.seen_at) : inv.state !== "void" && "the customer has not opened it yet"].filter(Boolean).join(" · ") + ".")),
+    el("div", { class: "ivprev solo" }, invoiceDoc(invView(inv), {})));
+} };
+
 views.deliveries = { title: "Deliveries", cls: "dc", mount(box) {
   const S = this;
   S.box = box;
@@ -2733,14 +2982,20 @@ function drawDrawer() {
     : safeUrl(sent) ? sent : "https://www.google.com/search?tbm=isch&q=" + encodeURIComponent(first + (o.channel === "wire" && x.hana_type ? " " + x.hana_type.replace(/\s*order$/i, "") : ""));
   const picTitle = !web && safeUrl(x.product_url) ? "Open the link saved for this arrangement" : web ? "Open this arrangement on the website" : sent ? "Open the link that came with this order" : "Search for pictures of this arrangement";
   const picLink = { href: picHref, target: "_blank", rel: "noopener noreferrer", title: picTitle };
-  const pic = safeUrl(o.image) ? el("a", { class: "pic", ...picLink }, el("img", { src: o.image + (o.image.includes("?") ? "&" : "?") + "width=900", alt: o.arrangement || "Arrangement" }))
+  // Once the shop has added its own photo of the arrangement, that is the picture (the newest one); the website's stays one click away.
+  const reals = (o.media_list || []).filter(m => m.kind === "bloom" && m.type !== "video" && m.path && !["pending", "archived"].includes(m.state));
+  const realM = reals.find(m => m.path === o.bloom) || reals[reals.length - 1] || null;
+  const picWeb = realM ? el("a", { class: "piclnk", ...picLink }, safeUrl(o.image) ? "See the website picture" : web ? "Open it on the website" : "Look it up") : null;
+  const pic = realM ? el("button", { type: "button", class: "pic real", title: "Your photo of this arrangement. Click to see it large.", onclick: () => viewMedia(realM, delMedia, showMedia) },
+      realPic(el("img", { alt: "Your photo of " + (o.arrangement || "this arrangement") }), realM.path, ""), el("span", { class: "pictag" }, "Your photo"))
+    : safeUrl(o.image) ? el("a", { class: "pic", ...picLink }, el("img", { src: o.image + (o.image.includes("?") ? "&" : "?") + "width=900", alt: o.arrangement || "Arrangement" }))
     : el("a", { class: "pic none", ...picLink }, el("small", { class: "sub" }, web ? "This product has no picture on the website. Click to open it there."
       : sent ? "No picture came with this order. Click to open the link the sender included." : "No picture came with this order (Hana sends text only). Click to search for what it looks like."));
   // The size, right on the picture. `pic_size` (loop/sync.py) says whose photo this is: the size's own, or "one" when the
   // website has only one photo for every size. Nothing is claimed about a picture somebody changed here.
   const sizes = sizesOf(o), own = emHas("image") || x.pic_size == null ? null : x.pic_size;
   const sizeBar = sizes.length ? el("div", { class: "szbar " + sizes[0].toLowerCase() }, el("b", {}, "Make it " + sizes.join(" and ")),
-    safeUrl(o.image) && own != null && sizes.length === 1 && el("small", {}, own === sizes[0] ? `This is the ${own} photo.` : `The website has no ${sizes[0]} photo for this one. Make it fuller than the picture.`)) : null;
+    !realM && safeUrl(o.image) && own != null && sizes.length === 1 && el("small", {}, own === sizes[0] ? `This is the ${own} photo.` : `The website has no ${sizes[0]} photo for this one. Make it fuller than the picture.`)) : null;
   // Wrapped or in a vase, under the size (same words as the tag; the paper / vase by name when the order says which)
   const pres = presOfOrder(o), presBar = pres.wrap || pres.vase ? el("div", { class: "prbars" },
     pres.wrap && el("div", { class: "prbar wrap" }, el("b", {}, "Wrapped"), pres.paper && el("small", {}, "Paper: " + pres.paper)),
@@ -2853,7 +3108,7 @@ function drawDrawer() {
       cxLine, rdLine,
       moves.length || cxBtn || emBtn ? el("div", { class: "acts" }, moves, emBtn, cxBtn) : null),
     el("div", { class: "body" },
-      el("div", { class: "pcol c1" }, sizeBar, presBar, pic, picEdit, secTo, secPhotos, secMap),
+      el("div", { class: "pcol c1" }, sizeBar, presBar, pic, picWeb, picEdit, secTo, secPhotos, secMap),
       el("div", { class: "pcol c2" }, secItems, secCard, secBanner, secDelivery),
       el("div", { class: "pcol c3" }, driverChatBox(o), o.channel === "wire" && o.source === "hana" && wireBox(o), secBuyer, secCame, secTrack, secNotes, secWho))));
   if (mapNode) drawMap(mapNode, [...(dest && path.length ? [{ ...dest, label: "Address", cls: "stop" }] : []),
