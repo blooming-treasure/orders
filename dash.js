@@ -2094,9 +2094,11 @@ const INV_SITE = "https://bloomingtreasure.com/pages/invoice#";
 // (066) The order a paid invoice puts on the board: pickup or delivery, the day, the address. kind "" = not chosen yet,
 // "none" = only a bill. lat / lng come from a picked Google address and count only while that address is unchanged (pin).
 const ORD_TIMES = ["", "Morning", "Afternoon", "Before 12 PM", "Before 3 PM", "After 3 PM"];
-const ordBlank = () => ({ kind: "", day: "", win: "", to_name: "", to_phone: "", street: "", apt: "", city: "", state: "MD", zip: "", card: "", instr: "", lat: null, lng: null, pin: "" });
+const ordBlank = () => ({ kind: "", day: "", win: "", to_name: "", to_phone: "", street: "", apt: "", city: "", state: "MD", zip: "", card: "", instr: "", lat: null, lng: null, pin: "", tell: true });
 const ordPin = o => [o.street, o.city, o.zip].map(v => String(v || "").trim().toLowerCase()).join("|");
-const ordFrom = saved => { const o = { ...ordBlank(), ...(saved || { kind: "none" }) }; o.to_phone = o.to_phone ? phoneNice(o.to_phone) : ""; o.pin = o.lat != null ? ordPin(o) : ""; return o; };
+const ordFrom = saved => { const o = { ...ordBlank(), ...(saved || { kind: "none" }) }; o.to_phone = o.to_phone ? phoneNice(o.to_phone) : ""; o.pin = o.lat != null ? ordPin(o) : "";
+  // (067) a saved pickup / delivery keeps its own answer (an invoice saved before the tick existed stays quiet); a new choice starts ticked
+  o.tell = saved && (saved.kind === "pickup" || saved.kind === "delivery") ? saved.tell === true : true; return o; };
 function ordWrong(o, must) {            // "" or what is missing; must = it has to be an order (a paid invoice going on the board)
   if (!o.kind) return must ? "Choose pickup or delivery" : "Choose what goes on the board when it is paid: pickup, delivery, or not an order";
   if (o.kind === "none") return must ? "Choose pickup or delivery" : "";
@@ -2111,7 +2113,7 @@ function ordWrong(o, must) {            // "" or what is missing; must = it has 
   return "";
 }
 const ordClean = o => !o.kind || o.kind === "none" ? { kind: "none" }
-  : { kind: o.kind, day: o.day, win: o.win.trim(), to_name: o.to_name.trim(), to_phone: o.to_phone.trim() ? usPhone(o.to_phone) : "", card: o.card.trim(), instr: o.instr.trim(),
+  : { kind: o.kind, day: o.day, win: o.win.trim(), to_name: o.to_name.trim(), to_phone: o.to_phone.trim() ? usPhone(o.to_phone) : "", card: o.card.trim(), instr: o.instr.trim(), tell: o.tell !== false,
       ...(o.kind === "delivery" ? { street: o.street.trim(), apt: o.apt.trim(), city: o.city.trim(), state: o.state.trim().toUpperCase(), zip: o.zip.trim(),
         ...(o.lat != null && o.pin === ordPin(o) ? { lat: o.lat, lng: o.lng } : {}) } : {}) };
 const ordSay = d => `${d.kind === "pickup" ? "Pickup" : "Delivery"}, ${dayLabel(d.day)}${d.win ? " \u00b7 " + d.win : ""}`;
@@ -2171,6 +2173,11 @@ function ordFields(o, redraw, who, must) {
   }
   const card = el("textarea", { class: "in", rows: 2, maxlength: 600, placeholder: "What the card should say (optional)", "aria-label": "Card message", oninput: e => { o.card = e.target.value; } }); card.value = o.card;
   out.push(lab("Card message", card), lab(o.kind === "delivery" ? "Delivery instructions (optional)" : "Notes for the shop (optional)", inp("instr", { maxlength: 300 })));
+  // (067, owner 2026-12-25: "Yes, send updates") the buyer of this order is messaged like the buyer of a phone order
+  const tell = el("input", { type: "checkbox", id: "iv-otell", onchange: e => { o.tell = e.target.checked; } }); tell.checked = o.tell !== false;
+  out.push(el("label", { for: "iv-otell", class: "ivok ivtell" }, tell, el("span", {}, "Send them the usual order updates. They are OK with texts about this order.")),
+    el("small", { class: "sub ivtellsub" }, (must ? "In a few minutes" : "A few minutes after it is paid") + " they get a confirmation with the amount paid and a link to follow the order, then "
+      + (o.kind === "pickup" ? "ready to collect" : "delivered") + ", and the review invitation the next day. By text to the invoice's mobile, or by email if it has none. Untick it if they do not want messages."));
   return out;
 }
 const blankInvoice = () => ({ to_name: "", company: "", phone: "", email: "", title: "", date: shopToday(), due: "", items: [{ name: "", note: "", qty: 1, price: "" }],
@@ -2257,7 +2264,7 @@ function invOrderBox(inv) {
     save.disabled = true;
     try { const r = await call("dash_invoice_order", { p_id: inv.id, p_ord: ordClean(o) }); m.remove(); toast("It is on the board."); invShow(r); }
     catch (e) { save.disabled = false; hint.textContent = e.message; } }, "p", { id: "iv-ordsave" });
-  const m = modal("Put this paid invoice on the board", el("p", { class: "sub", style: "margin:0" }, `${invNo(inv.number)} \u00b7 ${inv.form.to_name} \u00b7 ${money(inv.total)}. It becomes an order for the day you pick. Nobody is messaged.`),
+  const m = modal("Put this paid invoice on the board", el("p", { class: "sub", style: "margin:0" }, `${invNo(inv.number)} \u00b7 ${inv.form.to_name} \u00b7 ${money(inv.total)}. It becomes an order for the day you pick.`),
     body, hint, el("div", { class: "acts" }, save, B("No, go back", () => m.remove(), "q")));
   draw();
 }
@@ -2380,7 +2387,7 @@ views.invoices = { title: "Invoices", icon: "invoice", mount(box) { this.box = b
         notes, tot,
         el("h3", { id: "iv-ordh" }, "When it is paid, what goes on the board?"),
         ...ordFields(f.ord, () => this.form(box), f.to_name.trim()),
-        f.ord.kind && f.ord.kind !== "none" ? el("small", { class: "sub" }, "Once the invoice is paid, this order shows on Today for that day, like any other order. The customer gets no automatic messages.") : null,
+        f.ord.kind && f.ord.kind !== "none" ? el("small", { class: "sub" }, "Once the invoice is paid, this order shows on Today for that day, like any other order.") : null,
         el("div", { class: "acts ivsave" }, B(IV.busy ? "Saving…" : edit ? "Save the changes" : "Save invoice", invSave, "p", { id: "iv-save" }))),
       el("div", { class: "ivside" }, el("small", { class: "sub" }, "This is how the customer sees it:"), prev))));
   paint();
@@ -2399,7 +2406,7 @@ views.invoices = { title: "Invoices", icon: "invoice", mount(box) { this.box = b
         el("span", {}, ob.status === "cancelled" ? "Its order on the board is cancelled." : `On the board: ${ordSay({ kind: ob.fulfil, day: ob.due_date, win: ob.due_window })}.`), B("Open the order", () => openOrder(ob.id), "s q", { id: "iv-order" }))
     : inv.state === "paid" ? el("div", { class: "ivboard", id: "iv-board" }, el("span", { class: oerr ? "bad" : "" }, oerr ? "The order could not be put on the board: " + oerr : "Not on the board: it was saved as only a bill."),
         B("Put it on the board", () => invOrderBox(inv), "s q", { id: "iv-toboard" }))
-    : inv.state === "open" ? el("div", { class: "ivboard", id: "iv-board" }, el("span", {}, od && od.kind && od.kind !== "none" ? `When it is paid it goes on the board: ${ordSay(od)}.` : "Only a bill: nothing goes on the board when it is paid. Use Edit to change that.")) : null;
+    : inv.state === "open" ? el("div", { class: "ivboard", id: "iv-board" }, el("span", {}, od && od.kind && od.kind !== "none" ? `When it is paid it goes on the board: ${ordSay(od)}. ${od.tell ? "The customer gets the usual order updates." : "No automatic messages to the customer."}` : "Only a bill: nothing goes on the board when it is paid. Use Edit to change that.")) : null;
   const acts = el("div", { class: "acts ivacts" },
     inv.state !== "void" && B(inv.state === "paid" ? "Text the receipt" : "Text it", () => invTextBox(inv), "p", { id: "iv-text" }),
     inv.state !== "void" && B("Copy link", () => copyText(invLink(inv), "Link"), "q", { id: "iv-copy" }),
@@ -2411,7 +2418,7 @@ views.invoices = { title: "Invoices", icon: "invoice", mount(box) { this.box = b
     open && online && ls === "failed" && B("Try the pay link again", () => invDo("retry"), "q"),
     open && B("Cancel invoice", async () => await ask(`Cancel invoice ${invNo(inv.number)} for ${inv.form.to_name}? Its link will say it was cancelled` + (online ? " and the pay link stops working." : "."), "Yes, cancel it") && invDo("void", {}, "Invoice cancelled."), "q d", { id: "iv-void" }),
     inv.state === "void" && B("Bring it back", () => invDo("unvoid", {}, "The invoice is open again."), "q"),
-    inv.state === "paid" && !(inv.paid && inv.paid.order) && B("Not paid after all", async () => await ask("Mark this invoice as NOT paid again?" + (ob && ob.status !== "cancelled" ? " Its order on the board is cancelled too." : ""), "Yes, not paid") && invDo("unpaid"), "q"));
+    inv.state === "paid" && !(inv.paid && inv.paid.order) && B("Not paid after all", async () => await ask("Mark this invoice as NOT paid again?" + (ob && ob.status !== "cancelled" ? " Its order on the board is cancelled too, and its messages that have not gone out yet are stopped." : ""), "Yes, not paid") && invDo("unpaid"), "q"));
   box.replaceChildren(
     el("div", { class: "ivhead" }, el("button", { type: "button", class: "ivback", onclick: invList }, "‹ All invoices"), el("h1", {}, "Invoice " + invNo(inv.number))),
     el("div", { class: "ivbar card" }, el("div", { class: "ivsay" }, el("span", { class: "ivst " + invState({ ...inv, due: inv.form.due })[1] }, invState({ ...inv, due: inv.form.due })[0]), el("span", {}, say)),
@@ -3181,7 +3188,8 @@ function drawDrawer() {
   const secMap = mapNode ? S("map", "pin", o.status === "out" && d && d.lat ? "Live map" : "Delivery route", mapNode, routeNote) : null;
   const secBuyer = S("buyer", "customers", "Buyer", c ? [el("div", { class: "row" }, el("b", { class: "grow" }, c.name || "No name"), B(`${c.orders} order${c.orders === 1 ? "" : "s"} · ${money(c.spent)}`, () => openCustomer(c.id), "s q")),
         el("div", { class: "acts" }, c.phones.map(p => el("a", { class: "btn s q", href: "tel:" + p }, icon("phone", 15), " " + phoneNice(p))),
-          c.phones.slice(0, 1).map(p => B([icon("chat", 15), " Text"], () => openChat(p), "s q")), c.emails.map(e => el("a", { class: "btn s q", href: "mailto:" + e }, e))), texts]
+          c.phones.slice(0, 1).map(p => B([icon("chat", 15), " Text"], () => openChat(p), "s q")), c.emails.map(e => el("a", { class: "btn s q", href: "mailto:" + e }, e)), x.invoice && B("Invoice " + invNo(x.invoice.number), () => invOpen(x.invoice.id), "s q", { id: "o-invoice" })),
+          x.invoice && el("small", { class: "sub" }, "Paid by invoice. This customer gets the usual order updates."), texts]
         : x.invoice ? [el("div", { class: "row" }, el("b", { class: "grow" }, x.buyer || "No name"), B("Invoice " + invNo(x.invoice.number), () => invOpen(x.invoice.id), "s q", { id: "o-invoice" })),
             el("div", { class: "acts" }, x.invoice.phone && el("a", { class: "btn s q", href: "tel:" + x.invoice.phone }, icon("phone", 15), " " + phoneNice(x.invoice.phone)),
               x.invoice.phone && B([icon("chat", 15), " Text"], () => openChat(x.invoice.phone), "s q"), x.invoice.email && el("a", { class: "btn s q", href: "mailto:" + x.invoice.email }, x.invoice.email)),
