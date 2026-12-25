@@ -2796,10 +2796,21 @@ function burqNote(o, unit) {
   if (keep.length) note += " Note: " + keep.slice(0, 2).join(". ") + ".";
   return (note + " Fresh flowers: keep upright.").slice(0, BQ_MAX);
 }
+// Other places a courier may collect from (owner 2026-12-25: some orders leave from another address). The list lives
+// in the database (dash_burq_pickups), never in this file; the shop itself is always the first choice.
+const BQ_SHOP = "1724 Woodlawn Dr #24, Gwynn Oak";
+let bqPlaces = null;
+async function burqPlaces() {
+  if (bqPlaces && Date.now() - bqPlaces.at < 600000) return bqPlaces.list;
+  try { const v = await call("dash_burq_pickups", {}); bqPlaces = { at: Date.now(), list: Array.isArray(v) ? v.filter(p => p && /^[a-z0-9]{1,3}$/.test(p.id || "") && p.address) : [] }; }
+  catch (e) { return []; }      // an older database, or no answer: the shop only, as before
+  return bqPlaces.list;
+}
 async function burqAsk(o) {
   let full = detail && detail.id === o.id ? detail : o.detail && o.recipient ? o : null;
   if (!full) { try { full = await call("dash_order", { p_order: o.id }); } catch (e) { return toast(e.message, true); } }      // a card on the board carries no address: read the order
-  const r = full.recipient || {}, kind = burqKind(full), st = { unit: burqUnit(full), own: false, yes: false };
+  const r = full.recipient || {}, kind = burqKind(full), st = { unit: burqUnit(full), own: false, yes: false, from: "" };
+  const places = await burqPlaces(), place = () => places.find(p => p.id === st.from) || null;
   st.note = burqNote(full, st.unit);
   const what = kind === "hospital" ? "Room number" : "Apt, unit or suite number";
   const ta = el("textarea", { class: "in", id: "bq-note", rows: 5, maxlength: BQ_MAX, "aria-label": "Note for the courier", oninput: e => { st.note = e.target.value; st.own = true; paint(); } }, st.note);
@@ -2807,8 +2818,15 @@ async function burqAsk(o) {
     oninput: e => { st.unit = e.target.value.replace(/[|\[\]]/g, "").trim(); if (!st.own) { st.note = burqNote(full, st.unit); ta.value = st.note; } paint(); } });
   const count = el("small", { class: "sub" }), hint = el("small", { class: "sub" }), warn = el("small", { class: "rt-late" });
   const again = el("button", { class: "lnk", type: "button", onclick: () => { st.own = false; st.note = burqNote(full, st.unit); ta.value = st.note; paint(); } }, "Use the suggested note again");
-  const yes = B("Yes, Burq it", () => { st.yes = true; m.remove(); }, "p");
+  const yes = B("Yes, Burq it", () => { st.yes = true; m.remove(); }, "p", { id: "bq-yes" });
+  const fromSay = el("small", { id: "bq-fromsay" });
+  const fromBtns = [["", "The shop"], ...places.map(p => [p.id, p.label])].map(([id, t]) => el("button", { class: "chip", type: "button", "data-from": id || "shop", "aria-pressed": "false", onclick: () => { st.from = id; paint(); } }, t));
   function paint() {
+    const pl = place();
+    for (const b of fromBtns) b.setAttribute("aria-pressed", String((b.dataset.from === "shop" ? "" : b.dataset.from) === st.from));
+    fromSay.textContent = pl ? `The courier collects the flowers at ${pl.address.replace(/, USA$/, "")}${pl.name ? " (" + pl.name + ")" : ""}, NOT at the shop.` : `The courier collects at the shop: ${BQ_SHOP}.`;
+    fromSay.className = pl ? "rt-late" : "sub";
+    yes.textContent = pl ? `Yes, Burq it from ${pl.label}` : "Yes, Burq it";
     count.textContent = `${st.note.length} of ${BQ_MAX} letters`; again.hidden = !st.own; yes.disabled = !st.note.trim();
     hint.textContent = st.unit ? `Goes into Burq's own apt / unit box as "${st.unit}".` : kind === "hospital" ? "No room number was found on this order. Add it if you know it." : "None found on this order. Leave it empty for a house.";
     hint.className = !st.unit && kind === "hospital" ? "rt-late" : "sub";
@@ -2819,6 +2837,7 @@ async function burqAsk(o) {
     m = modal("Send to Burq",
       el("p", { style: "margin:0 0 10px" }, el("b", {}, label(o)), el("br"), [r.address, r.city, r.state, r.zip].filter(Boolean).join(", ") || "No address on this order"),
       el("div", { class: "bqbox" },
+        places.length ? [el("label", { id: "bq-fromlbl" }, "Pick up from"), el("div", { class: "chips", id: "bq-from", role: "group", "aria-labelledby": "bq-fromlbl" }, fromBtns), fromSay] : null,
         el("label", { for: "bq-unit" }, what), un, hint,
         el("label", { for: "bq-note" }, "Note for the courier: exactly what Burq gets"), ta, el("div", { class: "acts" }, count, again), warn),
       el("p", { class: "sub", style: "margin:12px 0 0" }, "The cheapest courier is booked by itself if it costs $18 or less, and Burq charges the shop. Over $18 you see the prices first and choose."),
@@ -2826,7 +2845,7 @@ async function burqAsk(o) {
     m.onclose = () => done(st.yes);      // closed with Escape or a tap outside = no
     paint();
   });
-  if (ok) act(o, "burq_quote", { note: `[[unit=${st.unit.slice(0, BQ_UNIT_MAX)}]]` + st.note.trim().slice(0, BQ_MAX) }, true);      // the shop PC (loop/burq.py confirmed()) sends exactly this
+  if (ok) act(o, "burq_quote", { note: `[[unit=${st.unit.slice(0, BQ_UNIT_MAX)}${place() ? "|from=" + st.from : ""}]]` + st.note.trim().slice(0, BQ_MAX) }, true);      // the shop PC (loop/burq.py confirmed()) sends exactly this
 }
 // Owner / staff take a delivery back from a shop driver (2026-12-01: the owner tapped "Take this delivery" and then
 // "Start delivery" in the driver app as a test and could not put it back from here). Not on its way yet: the driver
@@ -2867,14 +2886,16 @@ function burqLine(o, compact) {
   if (b.state === "quote_wanted") return el("span", { class: "acts" }, el("small", {}, "Finding the cheapest courier…"), B("Cancel", () => act(o, "burq_cancel", {}, true), "q s"));
   if (b.state === "book_wanted") return el("small", {}, "Booking the courier…");
   if (b.state === "booked") { const k = b.quote || {};
-    return el("small", {}, "Burq courier booked" + (k.provider ? `: ${k.provider}, ${money(k.fee)}` : "") + (k.auto ? " (the cheapest, booked by itself)" : "") + "."); }
+    return el("small", {}, "Burq courier booked" + (k.provider ? `: ${k.provider}, ${money(k.fee)}` : "") + (k.auto ? " (the cheapest, booked by itself)" : "") + (k.from ? `. Collected at ${k.from}, not at the shop` : "") + "."); }
   const q = b.quote || {}, opts = q.options && q.options.length ? q.options : [q];      // up to three couriers, cheapest first
   if (compact) return el("span", { class: "acts" }, test, el("b", {}, (opts.length > 1 ? "Burq from " : "Burq: ") + money(opts[0].fee)), B(opts.length > 1 ? `Choose (${opts.length} prices)` : "See price", () => openOrder(o.id), "p s"),
     B("Cancel", () => act(o, "burq_cancel", {}, true), "q s"));
   const book = x => async () => await ask(`Book ${x.provider || "a Burq courier"} for ${label(o)} at ${money(x.fee)}?`
+      + (q.from ? `\n\nPick up from: ${q.from} (${String(q.from_address || "").replace(/, USA$/, "")}), not the shop.` : "")
       + (q.note ? `\n\nNote for the courier: "${q.note}"` + (q.unit ? `\nApt / room: ${q.unit}` : "") + (q.hold ? "\n(To change the note, cancel these prices and press Burq it.)" : "") : "") + (b.test ? "\n\nTEST MODE: no courier is booked, nothing is charged." : "\n\nThis books a real courier and Burq will charge the shop."), "Book it")
     && act(o, "burq_book", { job: b.id, quote: x.quote_id }, true);
   return el("div", { class: "burq3" }, el("div", { class: "acts" }, test, el("b", {}, q.over ? `Over $${q.over}: your OK is needed. Cheapest first` : q.hold ? "Burq prices, nothing booked. Cheapest first" : "Burq prices, cheapest first"), B("Cancel", () => act(o, "burq_cancel", {}, true), "q s")),
+    q.from && el("small", { class: "rt-late", id: "bq-fromline" }, `The courier collects at ${q.from}, not at the shop.`),
     opts.map((x, i) => el("div", { class: "row" }, el("b", {}, money(x.fee)), el("span", { class: "grow" }, [x.provider, x.dropoff_eta && "there by about " + fmtTime(x.dropoff_eta)].filter(Boolean).join(" · ")),
       B("Book this one", book(x), i ? "s" : "p s"))));
 }
