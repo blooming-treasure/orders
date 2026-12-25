@@ -2223,7 +2223,95 @@ function invShow(inv, quiet) {
   if (wait) IV.timer = setTimeout(() => { if (route.view === "invoices" && IV.mode === "doc" && IV.cur && IV.cur.id === inv.id && !document.hidden) loadInvoice(inv.id, true); else if (IV.cur && IV.cur.id === inv.id && IV.mode === "doc") invShow(IV.cur, true); }, wait);
 }
 function invList() { clearTimeout(IV.timer); IV.mode = "list"; IV.cur = null; IV.f = null; IV.edit = null; if (route.view === "invoices") { views.invoices.update(); scrollTo(0, 0); } loadInvoices(); }
-function invNew(from) { IV.f = from ? JSON.parse(JSON.stringify({ ...blankInvoice(), ...from.form, pay: from.pay, phone: from.form.phone ? phoneNice(from.form.phone) : "", ord: ordFrom(from.form.ord) })) : blankInvoice(); IV.edit = from ? from.id : null; IV.mode = "form"; clearTimeout(IV.timer); views.invoices.update(); scrollTo(0, 0); }
+// ---- (068, owner 2026-12-25) fill a new invoice from a screenshot: the shop PC has Claude read the pictures into the
+// form's fields; the form then lists what is still missing. Nothing is saved until a person presses Save invoice.
+function invNeeds(f) {                 // what Save would still refuse, as plain words
+  const n = [], items = f.items.filter(i => i.name.trim() || num(i.price));
+  if (!f.to_name.trim()) n.push("Who the invoice is for");
+  if (!items.length) n.push("At least one line: what they are buying, and its price");
+  for (const i of items) {
+    if (!i.name.trim()) n.push("A name for the line priced " + money(num(i.price)));
+    else if (String(i.price).trim() === "") n.push(`The price of \u201c${i.name.trim()}\u201d`);
+  }
+  if (f.phone.trim() && !usPhone(f.phone)) n.push("The mobile number needs 10 digits");
+  const ow = ordWrong(f.ord); if (ow) n.push(ow);
+  return n;
+}
+function invNeedBox(node, f) {
+  const s = IV.shot; node.hidden = !s; if (!s) return;
+  const need = invNeeds(f), nice = !f.phone.trim() && !f.email.trim() ? ["A mobile number or an email, so the invoice can be sent to them"] : [];
+  const list = (title, xs, cls) => xs.length ? el("div", { class: "ivneedsec " + cls }, el("b", {}, title), el("ul", {}, xs.map(x => el("li", {}, x)))) : null;
+  node.className = "ivneed" + (need.length ? " open" : " ok");
+  node.replaceChildren(el("div", { class: "row" }, el("b", { class: "grow" }, "Filled in from your screenshot. Check it before you save."), B("Hide", () => { IV.shot = null; node.hidden = true; }, "s q")),
+    list("Still needed:", need, "need"), list("Good to have:", nice, "nice"), list("Please check:", s.unsure || [], "chk"),
+    !need.length ? el("small", { class: "sub" }, "Nothing is missing. Check the details against your screenshot, then save.") : null);
+}
+function invFill(r) {                  // the reader's answer -> the form; only what it found, the rest stays as typed
+  const f = IV.f, o = f.ord, unsure = [...(r.unsure || [])], set = (k, v) => { if (v) f[k] = v; };
+  set("to_name", r.to_name); set("company", r.company); set("email", r.email); set("title", r.title); set("notes", r.notes);
+  if (r.phone && usPhone(r.phone)) f.phone = phoneNice(usPhone(r.phone));
+  if (r.items && r.items.length) f.items = r.items.map(i => ({ name: i.name || "", note: i.note || "", qty: Math.max(1, parseInt(i.qty) || 1), price: i.price || "" }));
+  set("fee", r.fee); if (r.fee && r.fee_name) f.fee_name = r.fee_name; set("discount", r.discount); if (r.tax === "no") f.tax = false;
+  if (r.pay === "online" || r.pay === "person") f.pay = r.pay;
+  if (r.kind === "pickup" || r.kind === "delivery") o.kind = r.kind;
+  if (r.day && r.day < shopToday()) unsure.push(`The day in the screenshot (${dayLabel(r.day)}) has already passed, so the day was left empty.`);
+  else if (r.day) o.day = r.day;
+  if (r.win) o.win = r.win;
+  if (r.recipient) o.to_name = r.recipient;
+  if (r.to_phone && usPhone(r.to_phone)) o.to_phone = phoneNice(usPhone(r.to_phone));
+  for (const k of ["street", "apt", "city", "state", "zip"]) if (r[k]) o[k] = r[k];
+  if (r.street) { o.lat = null; o.lng = null; o.pin = ""; }        // a typed address has no map pin until it is picked from Google's list
+  if (r.card) o.card = r.card; if (r.instr) o.instr = r.instr;
+  IV.shot = { unsure, at: Date.now() };
+}
+function invShotBox() {
+  const pics = [], strip = el("div", { class: "ivshots" }), hint = el("small", { class: "sub bad", id: "iv-shothint" });
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const b64 = blob => new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = () => bad(new Error("Could not read that picture")); r.readAsDataURL(blob); });
+  const note = el("textarea", { class: "in", rows: 3, maxlength: 2000, id: "iv-shotnote", "aria-label": "Anything to add", placeholder: "Anything to add? For example: pickup Saturday at 2, pays cash (optional)" });
+  const draw = () => strip.replaceChildren(...pics.map((p, i) => el("div", { class: "ivshot" }, el("img", { src: p.url, alt: "Picture " + (i + 1) }),
+    B("Remove", () => { URL.revokeObjectURL(p.url); pics.splice(i, 1); draw(); }, "s q", { "aria-label": "Remove picture " + (i + 1) }))));
+  const add = async files => {
+    hint.className = "sub bad"; hint.textContent = "";
+    for (const file of files) {
+      if (!/^image\//.test(file.type || "")) { hint.textContent = "Only pictures can be read: a screenshot or a photo."; continue; }
+      if (pics.length >= 4) { hint.textContent = "Four pictures at most."; break; }
+      try { const blob = await shrink(file, 1600, 0.85); pics.push({ blob, url: URL.createObjectURL(blob) }); } catch (e) { hint.textContent = e.message; }
+    }
+    draw();
+  };
+  const input = el("input", { type: "file", accept: "image/*", multiple: true, hidden: true, id: "iv-shotfile", onchange: e => { add([...e.target.files]); e.target.value = ""; } });
+  const onPaste = e => {                // Ctrl+V of a screenshot, while this box is open
+    if (!m.isConnected) return document.removeEventListener("paste", onPaste);
+    const fs = [...((e.clipboardData || {}).files || [])].filter(x => /^image\//.test(x.type || ""));
+    if (fs.length) { e.preventDefault(); add(fs); }
+  };
+  const go = B("Read it", async () => {
+    if (!pics.length && note.value.trim().length < 10) { hint.className = "sub bad"; hint.textContent = "Add a screenshot, or type the details."; return; }
+    go.disabled = true; hint.className = "sub"; hint.textContent = "Reading it\u2026 this takes about 15 seconds.";
+    try {
+      const { id } = await call("dash_invoice_read", { p_images: await Promise.all(pics.map(p => b64(p.blob))), p_note: note.value.trim() });
+      const t0 = Date.now(); let r;
+      for (;;) {
+        await wait(1300); if (!m.isConnected) return;
+        r = await call("dash_invoice_read_get", { p_id: id });
+        if (r.state === "done" || r.state === "failed") break;
+        if (Date.now() - t0 > 120000) throw new Error("It is taking too long. Try again, or type the invoice in.");
+      }
+      if (r.state === "failed" || !r.result) throw new Error(r.error || "It could not be read. Try again, or type the invoice in.");
+      if (!IV.f || IV.mode !== "form") return m.remove();
+      invFill(r.result); pics.forEach(p => URL.revokeObjectURL(p.url)); m.remove(); views.invoices.update(); scrollTo(0, 0);
+      toast("Filled in from your screenshot. Check it, then save.");
+    } catch (e) { go.disabled = false; hint.className = "sub bad"; hint.textContent = e.message; }
+  }, "p", { id: "iv-shotgo" });
+  const m = modal("Fill the invoice from a screenshot",
+    el("p", { class: "sub", style: "margin:0" }, "Add a screenshot or a photo of the order details: a text conversation, a Hana screen, an email, a handwritten note. Up to four. On a PC you can also paste one with Ctrl+V."),
+    el("div", { class: "acts" }, B("Add a screenshot or photo", () => input.click(), "s", { id: "iv-shotadd" }), input), strip, note, hint,
+    el("small", { class: "sub" }, "The pictures are read by Claude, an AI service, from the shop PC, and are not kept. Nothing is saved until you press Save invoice."),
+    el("div", { class: "acts" }, go, B("No, go back", () => m.remove(), "q")));
+  document.addEventListener("paste", onPaste);
+}
+function invNew(from) { IV.shot = null; IV.f = from ? JSON.parse(JSON.stringify({ ...blankInvoice(), ...from.form, pay: from.pay, phone: from.form.phone ? phoneNice(from.form.phone) : "", ord: ordFrom(from.form.ord) })) : blankInvoice(); IV.edit = from ? from.id : null; IV.mode = "form"; clearTimeout(IV.timer); views.invoices.update(); scrollTo(0, 0); }
 async function invDo(action, arg, okText) {
   if (IV.busy || !IV.cur) return;
   IV.busy = true;
@@ -2366,11 +2454,14 @@ views.invoices = { title: "Invoices", icon: "invoice", mount(box) { this.box = b
   const taxBox = el("input", { type: "checkbox", id: "iv-tax", checked: f.tax || null, onchange: e => { f.tax = e.target.checked; later(); } });
   const notes = el("textarea", { class: "in", rows: 3, maxlength: 700, placeholder: "A note on the invoice (optional): what the deposit covers, when the rest is due…", "aria-label": "Note on the invoice", oninput: e => { f.notes = e.target.value; later(); } }); notes.value = f.notes;
   catLoad().catch(() => {});
+  // (068) after "Fill it from a screenshot": what is still missing, kept up to date while typing
+  const needBox = el("div", { id: "iv-need", class: "ivneed" }); invNeedBox(needBox, f); box.oninput = () => invNeedBox(needBox, f);
   keepFocus(box, () => box.replaceChildren(
     el("div", { class: "ivhead" }, el("h1", {}, edit ? "Change invoice " + invNo(IV.cur && IV.cur.number) : "New invoice"),
+      !edit && B("Fill it from a screenshot", () => invShotBox(), "s", { id: "iv-shot" }),
       B("Cancel", async () => { if (f.to_name.trim() || f.items.some(i => i.name.trim())) { if (!await ask("Leave without saving this invoice?", "Yes, leave")) return; } edit && IV.cur ? (IV.f = null, IV.edit = null, invShow(IV.cur), views.invoices.update()) : invList(); }, "q")),
     el("div", { class: "ivgrid" },
-      el("div", { class: "ivform card" },
+      el("div", { class: "ivform card" }, needBox,
         el("h3", {}, "How will it be paid?"),
         el("div", { class: "ivpays" }, payBtn("online", "Online, with a pay link", "They pay by card from the link you send. It marks itself paid."), payBtn("person", "In person", "Cash, card reader, Zelle or check. You mark it paid.")),
         el("h3", {}, "Who is it for?"),
