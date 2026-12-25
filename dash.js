@@ -142,24 +142,27 @@ const studio = { box: null, frames: {}, app: "" };
 function hideStudio() { if (studio.box) studio.box.hidden = true; studio.app = ""; document.body.classList.remove("studio-on"); for (const b of document.querySelectorAll(".nav[data-s]")) b.removeAttribute("aria-current"); }
 // `card` = {m: message, to, day, ch: changed here}: Card Studio reads Shopify / Hana by itself, so a message added or
 // changed in Bloom Desk travels with the order.
-async function openStudio(app, find, own, card) {
+// `fresh` (Card Studio only) = open its "Write a card" box: a card with no order behind it.
+async function openStudio(app, find, own, card, fresh) {
   const more = find && card ? "&card=" + encodeURIComponent(JSON.stringify(card)) : "";
   const [name, url] = STUDIOS[app], link = url + (find ? "#find=" + encodeURIComponent(find) + more : "");
   if (!ON_SHOP_PC) { toast(name + " runs on the shop PC. Open the Orders tool there."); return; }
   if (!own) {
     let j;
     try { j = await (await fetch("/api/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ app, embed: true }) })).json(); }
-    catch (e) { return openStudio(app, find, true, card); }       // an older local server: fall back to the separate window
+    catch (e) { return openStudio(app, find, true, card, fresh); }       // an older local server: fall back to the separate window
     if (!j.ok) return toast(j.why || name + " could not be opened.", true);
     if (!studio.box) document.body.append(studio.box = el("div", { id: "studio", hidden: true },
       el("div", { class: "stbar" }, el("button", { class: "btn s", type: "button", onclick: hideStudio }, icon("back", 15), " Back to orders"), studio.title = el("b", {}),
+        studio.fresh = el("button", { class: "btn s p", type: "button", id: "st-newcard", onclick: () => openStudio("card", "", false, null, true) }, "+ Write a card (no order needed)"),
         el("div", { class: "grow" }), el("button", { class: "btn s q", type: "button", onclick: () => openStudio(studio.app, "", true) }, "Open in its own window")),
       studio.hold = el("div", { class: "sframes" })));
     // a new address with the order in it: the studio's page reads "#find=" when it loads and whenever it changes
-    const src = url + (find ? "#find=" + encodeURIComponent(find) + more + "&t=" + Date.now() : "");
+    const src = url + (fresh ? "#new=" + Date.now() : find ? "#find=" + encodeURIComponent(find) + more + "&t=" + Date.now() : "");
     let f = studio.frames[app];
     if (!f) studio.hold.append(f = studio.frames[app] = el("iframe", { src, title: name, allow: "clipboard-write" }));
-    else if (find) f.src = src;
+    else if (find || fresh) f.src = src;
+    studio.fresh.hidden = app !== "card";
     for (const [k, x] of Object.entries(studio.frames)) x.hidden = k !== app;
     studio.app = app; studio.title.textContent = name; studio.box.hidden = false; document.body.classList.add("studio-on");
     for (const b of document.querySelectorAll(".nav[data-s]")) { if (b.dataset.s === app) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); }
@@ -169,7 +172,7 @@ async function openStudio(app, find, own, card) {
   try {
     const r = await fetch("/api/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ app, find: find || "" }) }), j = await r.json();
     if (!j.ok) return toast(j.why || name + " could not be opened.", true);
-    toast(!find ? name + " is open." : j.handed ? `${name} is open on order ${find}.` : `${name} is open. Close and reopen it once, then it will jump to the order by itself.`);
+    toast(fresh ? name + " is open. Press “+ Write a card” at the top of its list." : !find ? name + " is open." : j.handed ? `${name} is open on order ${find}.` : `${name} is open. Close and reopen it once, then it will jump to the order by itself.`);
   } catch (e) { window.open(link, "_blank", "noopener"); }      // an old local server without the launcher: plain link
 }
 const bannerNote = o => !o.banner ? "" : noSrc(o) ? "banner" : o.banner.printed ? "banner printed ✓" : "banner not printed";
@@ -240,7 +243,7 @@ function shell() {
   // The sidebar is in named groups (2026-12-04): each section's `order` puts it under its heading. It scrolls by
   // itself on a short screen and folds to icons with the button at its foot (kept per browser).
   const PRIMARY = ["today", "chat", "orders", "deliveries"];
-  const GROUPS = [["Workspace", ["today", "prep", "orders", "allorders", "neworder", "deliveries", "register", "invoices"]], ["Communication", ["chat", "messages", "customers"]], ["Business", ["reports", "ads"]], ["Creative tools", ["@card", "@ribbon"]], ["Management", ["team", "activity"]]];
+  const GROUPS = [["Workspace", ["today", "prep", "orders", "allorders", "neworder", "deliveries", "register", "invoices"]], ["Communication", ["chat", "messages", "customers"]], ["Business", ["reports", "ads"]], ["Creative tools", ["@card", "@cardnew", "@ribbon"]], ["Management", ["team", "activity"]]];
   const place = id => { const g = GROUPS.findIndex(x => x[1].includes(id)); return g < 0 ? 900 : (g + 1) * 100 + 1 + GROUPS[g][1].indexOf(id); };
   const navs = Object.entries(views).filter(([, v]) => (isOwner() || !v.owner) && (!v.shopPc || ON_SHOP_PC)).map(([id, v]) => [id, el("button", { class: "nav", type: "button", "data-v": id, title: v.title, style: "order:" + place(id), onclick: () => go(id) }, icon(v.icon || id, 20), el("span", {}, v.title))]);
   const heads = GROUPS.filter(([, ids]) => ids.some(id => id[0] === "@" ? ON_SHOP_PC : navs.some(n => n[0] === id))).map(([name]) => el("div", { class: "navh", style: "order:" + (GROUPS.findIndex(g => g[0] === name) + 1) * 100, "aria-hidden": "true" }, el("span", {}, name)));
@@ -260,6 +263,7 @@ function shell() {
     el("nav", { class: "side", "aria-label": "Sections" }, el("div", { class: "brand", style: "order:-1" }, el("span", { class: "bfull" }, "Blooming Treasure"), el("span", { class: "bshort", "aria-hidden": "true" }, "BT"), el("small", {}, "Bloom Desk")), pick(true), heads,
       el("div", { class: "more" }, pick(false),
         ON_SHOP_PC && el("button", { class: "nav", type: "button", "data-s": "card", style: "order:" + place("@card"), title: "Opens the card writer (pen plotter) on the shop PC.", onclick: () => openStudio("card") }, icon("card", 20), el("span", {}, "Card Studio")),
+        ON_SHOP_PC && el("button", { class: "nav", type: "button", id: "nav-cardnew", style: "order:" + place("@cardnew"), title: "Write a card for anybody, any time. No order needed.", onclick: () => openStudio("card", "", false, null, true) }, icon("card", 20), el("span", {}, "Write a card")),
         ON_SHOP_PC && el("button", { class: "nav", type: "button", "data-s": "ribbon", style: "order:" + place("@ribbon"), title: "Opens the banner ribbon printer app on the shop PC.", onclick: () => openStudio("ribbon") }, icon("ribbon", 20), el("span", {}, "Ribbon Studio")),
         el("div", { class: "me", style: "order:951" }, home.me.name + " · " + (home.me.role === "florist" ? "staff" : home.me.role), el("br"), el("button", { type: "button", onclick: async () => await ask("Sign out on this device?", "Sign out") && signOut() }, "Sign out"))),
       el("button", { class: "nav morebtn", type: "button", style: "order:940", "aria-label": "More sections", onclick: e => e.currentTarget.parentElement.classList.toggle("open") }, icon("more", 20), el("span", {}, "More")),
