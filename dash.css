@@ -1132,3 +1132,9 @@ button.pic{padding:0;width:100%;position:relative;font:inherit;text-align:left}
 @media (max-width:1199px){.ivgrid{grid-template-columns:1fr}.ivside{position:static}}
 @media (max-width:640px){.ivtwo,.ivthree,.ivpays,.ivtx2{grid-template-columns:1fr}.ivprev{padding:8px;margin:0 -6px}.ivprev.solo{padding:10px 6px}.ivacts .btn{flex:1 1 44%;justify-content:center;min-height:42px}.ivrow{padding:11px 12px}}
 @media print{html.printing body>*:not(#printbox){display:none!important}html.printing #printbox{display:block}html.printing,html.printing body{background:#fff!important;overflow:visible!important;height:auto!important}@page{margin:9mm}}
+/* 2026-12-25: a paid invoice makes an order (066) */
+.tag.inv{background:#5e2230;color:#fff;font-weight:800;font-size:.82rem;padding:4px 10px;text-transform:uppercase;letter-spacing:.05em}
+.ivpays.ivord{grid-template-columns:1fr 1fr 1fr}.ivpays.ivord.two{grid-template-columns:1fr 1fr}.ivtwo.ivaddr{grid-template-columns:1fr 1.3fr .6fr .8fr}
+.ivboard{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:9px 12px;border-radius:10px;background:var(--mint);font-size:.92rem;font-weight:500}.ivboard.off{background:#f3f4f6;color:var(--mute)}.ivboard .bad{color:#B42318}
+.ivordbox{display:grid;gap:10px;min-width:min(560px,82vw)}
+@media (max-width:640px){.ivpays.ivord,.ivpays.ivord.two{grid-template-columns:1fr}.ivtwo.ivaddr{grid-template-columns:1fr 1fr}}

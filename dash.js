@@ -119,9 +119,11 @@ const presTags = o => { const p = presOfOrder(o); return [p.wrap && el("span", {
   p.vase && el("span", { class: "tag pr vase", title: "It goes in a vase" + (p.vaseName ? ": " + p.vaseName : "") }, p.vase)]; };
 // 063: an order that is delivered a second time is an order of its own (source "redelivery", no price), marked `again`.
 const isAgain = o => !!(o && (o.again || o.source === "redelivery"));
+const isInv = o => !!(o && o.source === "invoice");                  // (066) the order a paid invoice made: it lives only in Bloom Desk
+const noSrc = o => isAgain(o) || isInv(o);                           // nothing in Shopify or Hana stands behind it
 const nthTime = o => { const n = o.again && Number(o.again.n) || 1; return n === 1 ? "Second" : n === 2 ? "Third" : (n + 1) + "th"; };
-const cardTodo = o => o.card && !o.card_written && !isAgain(o);      // nothing reports back whether a second card was written
-const chTag = o => [isAgain(o) && el("span", { class: "tag rd", title: nthTime(o) + " delivery of this order. No charge." }, "Redelivery"), sizesOf(o).map(sizeTag), presTags(o), el("span", { class: "tag " + o.channel }, CH[o.channel] || o.channel), srcMark(o)];
+const cardTodo = o => o.card && !o.card_written && !noSrc(o);      // nothing reports back whether a second card was written
+const chTag = o => [isAgain(o) && el("span", { class: "tag rd", title: nthTime(o) + " delivery of this order. No charge." }, "Redelivery"), isInv(o) && el("span", { class: "tag inv", title: "Made by a paid invoice" }, "Invoice"), sizesOf(o).map(sizeTag), presTags(o), el("span", { class: "tag " + o.channel }, CH[o.channel] || o.channel), srcMark(o)];
 const stPill = o => el("span", { class: "st " + o.status }, o.fulfil === "pickup" && o.status === "delivered" ? "Collected" : o.fulfil === "pickup" && o.status === "ready" ? "Ready for pickup" : ST[o.status]);
 const who = o => o.recipient && o.recipient.name || o.for || "";
 // How an order is named in notices: the person (or the arrangement) plus the short order number, not an 11-digit Hana number.
@@ -170,8 +172,8 @@ async function openStudio(app, find, own, card) {
     toast(!find ? name + " is open." : j.handed ? `${name} is open on order ${find}.` : `${name} is open. Close and reopen it once, then it will jump to the order by itself.`);
   } catch (e) { window.open(link, "_blank", "noopener"); }      // an old local server without the launcher: plain link
 }
-const bannerNote = o => !o.banner ? "" : isAgain(o) ? "banner" : o.banner.printed ? "banner printed ✓" : "banner not printed";
-const cardNote = o => !o.card ? "" : isAgain(o) ? "card message" : o.card_written ? "card written ✓" : "card not written";
+const bannerNote = o => !o.banner ? "" : noSrc(o) ? "banner" : o.banner.printed ? "banner printed ✓" : "banner not printed";
+const cardNote = o => !o.card ? "" : noSrc(o) ? "card message" : o.card_written ? "card written ✓" : "card not written";
 
 // ------------------------------------------------------------------------------------------ data + actions
 async function call(fn, body) {
@@ -589,7 +591,7 @@ views.today = { title: "Today", mount(box) {
           items.map(it => el("b", { class: "pit" }, Number(it.qty) > 1 ? it.qty + " × " : "", itemName(it.name))),
           el("small", {}, [who(o) && "for " + who(o), shortNo(o), [o.city, o.zip].filter(Boolean).join(" ")].filter(Boolean).join(" · ")),
           o.again && el("small", { class: "rdwhy" }, againWhy(o)),
-          o.card_text && el("div", { class: "quote" }, o.card_text), o.card && !isAgain(o) && el("small", { class: o.card_written ? "sub" : "tag w" }, o.card_written ? "Card written " + fmtTime(o.card_written) : "Card not written yet"),
+          o.card_text && el("div", { class: "quote" }, o.card_text), o.card && !noSrc(o) && el("small", { class: o.card_written ? "sub" : "tag w" }, o.card_written ? "Card written " + fmtTime(o.card_written) : "Card not written yet"),
           o.instructions && el("small", {}, el("b", {}, "Instructions: "), o.instructions),
           step && el("div", { class: "acts" }, B(step[0], () => act(o, step[1]), "p"))));
     };
@@ -651,7 +653,7 @@ views.prep = { title: "Prep sheet", mount(box) {
       lines(o).map(it => el("b", {}, Number(it.qty) > 1 ? it.qty + " × " : "", itemName(it.name))),
       el("small", {}, [ordNo(o.order), who(o) && "for " + who(o), [o.city, o.zip].filter(Boolean).join(" ")].filter(Boolean).join(" · ")),
       o.again && el("small", { class: "rdwhy" }, againWhy(o)),
-      o.card_text && el("div", { class: "quote" }, o.card_text), o.card && !isAgain(o) && el("small", { class: o.card_written ? "sub" : "tag w" }, o.card_written ? "Card written " + fmtTime(o.card_written) : "Card not written yet"),
+      o.card_text && el("div", { class: "quote" }, o.card_text), o.card && !noSrc(o) && el("small", { class: o.card_written ? "sub" : "tag w" }, o.card_written ? "Card written " + fmtTime(o.card_written) : "Card not written yet"),
       o.instructions && el("small", {}, el("b", {}, "Instructions: "), o.instructions)); };
   this.list.replaceChildren(...todo.map(row), made.length ? el("section", { class: "col" }, el("h2", {}, "Already made", el("span", {}, made.length)), made.map(o => card(o, true))) : "");
 } };
@@ -2089,8 +2091,90 @@ function dcCloseDraft() { D.plan.driver = ""; D.plan.ids = null; D.plan.legs = n
 // The page itself is drawn by invoice_doc.js (shared with the customer's page, /pages/invoice#<link>).
 const IV = { rows: null, sums: null, q: "", show: "all", mode: "list", cur: null, f: null, edit: null, timer: 0, busy: false, sugg: -1 };
 const INV_SITE = "https://bloomingtreasure.com/pages/invoice#";
+// (066) The order a paid invoice puts on the board: pickup or delivery, the day, the address. kind "" = not chosen yet,
+// "none" = only a bill. lat / lng come from a picked Google address and count only while that address is unchanged (pin).
+const ORD_TIMES = ["", "Morning", "Afternoon", "Before 12 PM", "Before 3 PM", "After 3 PM"];
+const ordBlank = () => ({ kind: "", day: "", win: "", to_name: "", to_phone: "", street: "", apt: "", city: "", state: "MD", zip: "", card: "", instr: "", lat: null, lng: null, pin: "" });
+const ordPin = o => [o.street, o.city, o.zip].map(v => String(v || "").trim().toLowerCase()).join("|");
+const ordFrom = saved => { const o = { ...ordBlank(), ...(saved || { kind: "none" }) }; o.to_phone = o.to_phone ? phoneNice(o.to_phone) : ""; o.pin = o.lat != null ? ordPin(o) : ""; return o; };
+function ordWrong(o, must) {            // "" or what is missing; must = it has to be an order (a paid invoice going on the board)
+  if (!o.kind) return must ? "Choose pickup or delivery" : "Choose what goes on the board when it is paid: pickup, delivery, or not an order";
+  if (o.kind === "none") return must ? "Choose pickup or delivery" : "";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(o.day)) return "Add the day the order is needed";
+  if (o.to_phone.trim() && !usPhone(o.to_phone)) return "The phone number for the order needs 10 digits";
+  if (o.kind === "delivery") {
+    if (o.street.trim().length < 3) return "Add the street address for the delivery";
+    if (!o.city.trim()) return "Add the city for the delivery";
+    if (!/^[A-Za-z]{2}$/.test(o.state.trim())) return "The state is two letters, like MD";
+    if (!/^\d{5}$/.test(o.zip.trim())) return "The ZIP is five digits";
+  }
+  return "";
+}
+const ordClean = o => !o.kind || o.kind === "none" ? { kind: "none" }
+  : { kind: o.kind, day: o.day, win: o.win.trim(), to_name: o.to_name.trim(), to_phone: o.to_phone.trim() ? usPhone(o.to_phone) : "", card: o.card.trim(), instr: o.instr.trim(),
+      ...(o.kind === "delivery" ? { street: o.street.trim(), apt: o.apt.trim(), city: o.city.trim(), state: o.state.trim().toUpperCase(), zip: o.zip.trim(),
+        ...(o.lat != null && o.pin === ordPin(o) ? { lat: o.lat, lng: o.lng } : {}) } : {}) };
+const ordSay = d => `${d.kind === "pickup" ? "Pickup" : "Delivery"}, ${dayLabel(d.day)}${d.win ? " \u00b7 " + d.win : ""}`;
+// Google's address list under a street box (the database asks Google itself: loop/sql/031). It returns the box's
+// "typed" handler; onPick gets {street, city, state, zip, lat, lng}. Typing by hand always works without it.
+function addrHelp(input, sugg, onPick) {
+  let timer = 0, seq = 0, sess = "", off = false, picked = "";
+  const session = () => sess || (sess = (crypto.randomUUID ? crypto.randomUUID() : Date.now() + "-" + Math.random().toString(16).slice(2)).slice(0, 36));
+  const choose = async p => {
+    const my = ++seq; sugg.hidden = true; picked = p.main; onPick({ street: p.main });
+    try {
+      const a = await rpc("dash_addr_pick", { p_place: p.id, p_session: session() }); sess = "";
+      if (my !== seq || !a || a.off || a.error || !(a.street || a.name || a.city)) return;
+      picked = a.street || a.name || p.main;
+      onPick({ street: picked, city: a.city, state: a.state, zip: a.zip, lat: a.lat, lng: a.lng });
+    } catch (e) { /* the address can always be typed by hand */ }
+  };
+  return () => {
+    clearTimeout(timer);
+    const q = input.value.trim();
+    if (off || q.length < 4 || q === picked) { sugg.hidden = true; return; }
+    timer = setTimeout(async () => {
+      const my = ++seq;
+      try {
+        const a = await rpc("dash_addr_suggest", { p_q: q, p_session: session() });
+        if (!a || my !== seq) return;
+        if (a.off) { off = true; return; }
+        if (!(a.list || []).length || document.activeElement !== input) { sugg.hidden = true; return; }
+        sugg.replaceChildren(...a.list.map(p => el("button", { type: "button", class: "sopt", role: "option", onpointerdown: e => e.preventDefault(), onclick: () => choose(p) },
+          el("span", { class: "grow" }, el("span", { class: "amain" }, p.main), el("small", { class: "sub" }, p.rest)))), el("small", { class: "sub gattr" }, "powered by Google"));
+        sugg.hidden = false;
+      } catch (e) { /* typed by hand */ }
+    }, 200);
+  };
+}
+// The boxes of the order part: in the invoice form, and in "Put it on the board" for a paid invoice (must = no "Not an order").
+function ordFields(o, redraw, who, must) {
+  const inp = (key, attrs) => el("input", { class: "in", autocomplete: "off", value: o[key], oninput: e => { o[key] = e.target.value; }, ...attrs });
+  const lab = (text, node, cls = "") => el("label", { class: "ivf " + cls }, el("span", {}, text), node);
+  const btn = (k, t, sub) => el("button", { type: "button", class: "ivpay" + (o.kind === k ? " on" : ""), "aria-pressed": String(o.kind === k), "data-ord": k, onclick: () => { o.kind = k; redraw(); } }, el("b", {}, t), el("small", {}, sub));
+  const out = [el("div", { class: "ivpays ivord" + (must ? " two" : "") }, btn("pickup", "Pickup", "They collect it at the shop."), btn("delivery", "Delivery", "We bring it to an address."),
+    !must && btn("none", "Not an order", "Only a bill. Nothing goes on the board."))];
+  if (o.kind !== "pickup" && o.kind !== "delivery") return out;
+  const times = [...new Set([...ORD_TIMES, o.win])];
+  out.push(el("div", { class: "ivtwo" }, lab(o.kind === "pickup" ? "Pickup day" : "Delivery day", inp("day", { type: "date", id: "iv-oday" })),
+    lab("Time", select(times.map(t => [t, t || "Any time"]), o.win, v => { o.win = v; }, "Time for the order"))));
+  if (o.kind === "delivery") {
+    const sugg = el("div", { class: "sugg", role: "listbox", "aria-label": "Addresses" }), ins = {}; sugg.hidden = true;
+    ins.street = inp("street", { placeholder: "Start typing the address", maxlength: 120, id: "iv-ostreet", "aria-label": "Street address" });
+    ins.street.addEventListener("input", addrHelp(ins.street, sugg, a => {
+      for (const k of ["street", "city", "state", "zip"]) if (a[k]) { o[k] = a[k]; if (ins[k]) ins[k].value = a[k]; }
+      if (a.lat != null && a.lng != null) { o.lat = a.lat; o.lng = a.lng; o.pin = ordPin(o); } }));
+    out.push(el("div", { class: "ivtwo" }, lab(`Who it goes to (empty = ${who || "the customer"})`, inp("to_name", { maxlength: 80, id: "iv-oname" })), lab("Their phone (optional)", inp("to_phone", { type: "tel", inputmode: "tel" }))),
+      el("div", { class: "ivf" }, el("span", {}, "Street address"), el("div", { class: "edw" }, ins.street, sugg)),
+      el("div", { class: "ivtwo ivaddr" }, lab("Apt / unit / room", ins.apt = inp("apt", { maxlength: 40 })), lab("City", ins.city = inp("city", { maxlength: 60, id: "iv-ocity" })),
+        lab("State", ins.state = inp("state", { maxlength: 2 })), lab("ZIP", ins.zip = inp("zip", { inputmode: "numeric", maxlength: 5, id: "iv-ozip" }))));
+  }
+  const card = el("textarea", { class: "in", rows: 2, maxlength: 600, placeholder: "What the card should say (optional)", "aria-label": "Card message", oninput: e => { o.card = e.target.value; } }); card.value = o.card;
+  out.push(lab("Card message", card), lab(o.kind === "delivery" ? "Delivery instructions (optional)" : "Notes for the shop (optional)", inp("instr", { maxlength: 300 })));
+  return out;
+}
 const blankInvoice = () => ({ to_name: "", company: "", phone: "", email: "", title: "", date: shopToday(), due: "", items: [{ name: "", note: "", qty: 1, price: "" }],
-  fee: "", fee_name: "Delivery", discount: "", tax: true, notes: "", pay: "online" });
+  fee: "", fee_name: "Delivery", discount: "", tax: true, notes: "", pay: "online", ord: ordBlank() });
 const invNo = n => String(n || "").replace(/^INV-/, "#");
 const invLink = inv => INV_SITE + inv.token;
 const invFirst = name => String(name || "").trim().split(/\s+/)[0] || "";
@@ -2132,7 +2216,7 @@ function invShow(inv, quiet) {
   if (wait) IV.timer = setTimeout(() => { if (route.view === "invoices" && IV.mode === "doc" && IV.cur && IV.cur.id === inv.id && !document.hidden) loadInvoice(inv.id, true); else if (IV.cur && IV.cur.id === inv.id && IV.mode === "doc") invShow(IV.cur, true); }, wait);
 }
 function invList() { clearTimeout(IV.timer); IV.mode = "list"; IV.cur = null; IV.f = null; IV.edit = null; if (route.view === "invoices") { views.invoices.update(); scrollTo(0, 0); } loadInvoices(); }
-function invNew(from) { IV.f = from ? JSON.parse(JSON.stringify({ ...blankInvoice(), ...from.form, pay: from.pay, phone: from.form.phone ? phoneNice(from.form.phone) : "" })) : blankInvoice(); IV.edit = from ? from.id : null; IV.mode = "form"; clearTimeout(IV.timer); views.invoices.update(); scrollTo(0, 0); }
+function invNew(from) { IV.f = from ? JSON.parse(JSON.stringify({ ...blankInvoice(), ...from.form, pay: from.pay, phone: from.form.phone ? phoneNice(from.form.phone) : "", ord: ordFrom(from.form.ord) })) : blankInvoice(); IV.edit = from ? from.id : null; IV.mode = "form"; clearTimeout(IV.timer); views.invoices.update(); scrollTo(0, 0); }
 async function invDo(action, arg, okText) {
   if (IV.busy || !IV.cur) return;
   IV.busy = true;
@@ -2147,7 +2231,8 @@ async function invSave() {
   const ph = f.phone.trim() ? usPhone(f.phone) : "";
   if (f.phone.trim() && !ph) return toast("The mobile number needs 10 digits", true);
   if (f.due && f.due < f.date) return toast("The due date is before the invoice date", true);
-  const form = { ...f, phone: ph, items: items.map(i => ({ name: i.name.trim(), note: i.note.trim(), qty: Math.max(1, parseInt(i.qty) || 1), price: two(num(i.price)) })),
+  const ow = ordWrong(f.ord); if (ow) return toast(ow, true);
+  const form = { ...f, ord: ordClean(f.ord), phone: ph, items: items.map(i => ({ name: i.name.trim(), note: i.note.trim(), qty: Math.max(1, parseInt(i.qty) || 1), price: two(num(i.price)) })),
     fee: two(num(f.fee)), discount: two(num(f.discount)) };
   IV.busy = true; views.invoices.update();
   try { const r = await call("dash_invoice_save", { p_id: IV.edit, p_form: form }); IV.f = null; IV.edit = null; IV.busy = false; toast(r.pay === "online" ? "Saved. The pay link is being made." : "Invoice saved."); invShow(r); scrollTo(0, 0); loadInvoices(); }
@@ -2163,6 +2248,20 @@ function invPrint(inv) {
   setTimeout(() => { try { window.print(); } catch (e) { done(); toast("This device cannot print from here. Use Copy link and open it in a browser.", true); } }, 120);
   setTimeout(done, 120000);
 }
+function invOrderBox(inv) {
+  const o = ordFrom(inv.form.ord), body = el("div", { class: "ivordbox" }), hint = el("small", { class: "sub bad", id: "iv-ordhint" });
+  if (o.kind === "none") o.kind = "";
+  const draw = () => { hint.textContent = ""; body.replaceChildren(...ordFields(o, draw, inv.form.to_name, true).filter(Boolean)); };
+  const save = B("Put it on the board", async () => {
+    const w = ordWrong(o, true); if (w) { hint.textContent = w + "."; return; }
+    save.disabled = true;
+    try { const r = await call("dash_invoice_order", { p_id: inv.id, p_ord: ordClean(o) }); m.remove(); toast("It is on the board."); invShow(r); }
+    catch (e) { save.disabled = false; hint.textContent = e.message; } }, "p", { id: "iv-ordsave" });
+  const m = modal("Put this paid invoice on the board", el("p", { class: "sub", style: "margin:0" }, `${invNo(inv.number)} \u00b7 ${inv.form.to_name} \u00b7 ${money(inv.total)}. It becomes an order for the day you pick. Nobody is messaged.`),
+    body, hint, el("div", { class: "acts" }, save, B("No, go back", () => m.remove(), "q")));
+  draw();
+}
+function invOpen(id) { clearTimeout(IV.timer); IV.cur = null; IV.f = null; IV.edit = null; IV.mode = "list"; go("invoices"); loadInvoice(id); }
 function invPaidBox(inv) {
   const pick = how => { m.remove(); invDo("paid", { how }, "Marked paid."); };
   const m = modal("How was it paid?", el("p", { class: "sub", style: "margin:0" }, `${invNo(inv.number)} · ${inv.form.to_name} · ${money(inv.total)}. This only records the payment: no card is charged from here.`
@@ -2279,6 +2378,9 @@ views.invoices = { title: "Invoices", icon: "invoice", mount(box) { this.box = b
           lab("Called", inp("fee_name", { maxlength: 40, placeholder: "Delivery" }))),
         el("label", { for: "iv-tax", class: "ivok" }, taxBox, el("span", {}, "Add Maryland sales tax (6%) on the lines. Delivery / service is not taxed.")),
         notes, tot,
+        el("h3", { id: "iv-ordh" }, "When it is paid, what goes on the board?"),
+        ...ordFields(f.ord, () => this.form(box), f.to_name.trim()),
+        f.ord.kind && f.ord.kind !== "none" ? el("small", { class: "sub" }, "Once the invoice is paid, this order shows on Today for that day, like any other order. The customer gets no automatic messages.") : null,
         el("div", { class: "acts ivsave" }, B(IV.busy ? "Saving…" : edit ? "Save the changes" : "Save invoice", invSave, "p", { id: "iv-save" }))),
       el("div", { class: "ivside" }, el("small", { class: "sub" }, "This is how the customer sees it:"), prev))));
   paint();
@@ -2292,6 +2394,12 @@ views.invoices = { title: "Invoices", icon: "invoice", mount(box) { this.box = b
   const warn = ls === "paid_twice" ? el("div", { class: "ivwarn" }, inv.link_error || "This invoice was also paid by card online. Look at it in Shopify.") : null;
   const mail = open && inv.form.email ? "mailto:" + inv.form.email + "?subject=" + encodeURIComponent("Your invoice from Blooming Treasure")
     + "&body=" + encodeURIComponent(`Hi ${invFirst(inv.form.to_name)},\n\nHere is your invoice ${invNo(inv.number)} for ${money(inv.total)}` + (online ? ". You can view it and pay securely here:" : ":") + `\n${invLink(inv)}\n\nThank you!\nBlooming Treasure\n(443) 930-5040`) : "";
+  const od = inv.form.ord, ob = inv.order, oerr = inv.paid && inv.paid.order_error;
+  const board = ob ? el("div", { class: "ivboard" + (ob.status === "cancelled" ? " off" : ""), id: "iv-board" },
+        el("span", {}, ob.status === "cancelled" ? "Its order on the board is cancelled." : `On the board: ${ordSay({ kind: ob.fulfil, day: ob.due_date, win: ob.due_window })}.`), B("Open the order", () => openOrder(ob.id), "s q", { id: "iv-order" }))
+    : inv.state === "paid" ? el("div", { class: "ivboard", id: "iv-board" }, el("span", { class: oerr ? "bad" : "" }, oerr ? "The order could not be put on the board: " + oerr : "Not on the board: it was saved as only a bill."),
+        B("Put it on the board", () => invOrderBox(inv), "s q", { id: "iv-toboard" }))
+    : inv.state === "open" ? el("div", { class: "ivboard", id: "iv-board" }, el("span", {}, od && od.kind && od.kind !== "none" ? `When it is paid it goes on the board: ${ordSay(od)}.` : "Only a bill: nothing goes on the board when it is paid. Use Edit to change that.")) : null;
   const acts = el("div", { class: "acts ivacts" },
     inv.state !== "void" && B(inv.state === "paid" ? "Text the receipt" : "Text it", () => invTextBox(inv), "p", { id: "iv-text" }),
     inv.state !== "void" && B("Copy link", () => copyText(invLink(inv), "Link"), "q", { id: "iv-copy" }),
@@ -2303,11 +2411,11 @@ views.invoices = { title: "Invoices", icon: "invoice", mount(box) { this.box = b
     open && online && ls === "failed" && B("Try the pay link again", () => invDo("retry"), "q"),
     open && B("Cancel invoice", async () => await ask(`Cancel invoice ${invNo(inv.number)} for ${inv.form.to_name}? Its link will say it was cancelled` + (online ? " and the pay link stops working." : "."), "Yes, cancel it") && invDo("void", {}, "Invoice cancelled."), "q d", { id: "iv-void" }),
     inv.state === "void" && B("Bring it back", () => invDo("unvoid", {}, "The invoice is open again."), "q"),
-    inv.state === "paid" && !(inv.paid && inv.paid.order) && B("Not paid after all", async () => await ask("Mark this invoice as NOT paid again?", "Yes, not paid") && invDo("unpaid"), "q"));
+    inv.state === "paid" && !(inv.paid && inv.paid.order) && B("Not paid after all", async () => await ask("Mark this invoice as NOT paid again?" + (ob && ob.status !== "cancelled" ? " Its order on the board is cancelled too." : ""), "Yes, not paid") && invDo("unpaid"), "q"));
   box.replaceChildren(
     el("div", { class: "ivhead" }, el("button", { type: "button", class: "ivback", onclick: invList }, "‹ All invoices"), el("h1", {}, "Invoice " + invNo(inv.number))),
     el("div", { class: "ivbar card" }, el("div", { class: "ivsay" }, el("span", { class: "ivst " + invState({ ...inv, due: inv.form.due })[1] }, invState({ ...inv, due: inv.form.due })[0]), el("span", {}, say)),
-      warn, acts,
+      warn, acts, board,
       el("small", { class: "sub" }, [`Made ${fmtStamp(inv.at)}${inv.by ? " by " + inv.by : ""}`, sent.length && "texted to " + sent.slice(-3).map(x => (x.name ? x.name + " " : "") + "(…" + x.to + ") " + fmtStamp(x.at)).join("; "),
         inv.seen_at ? "the customer last opened it " + fmtStamp(inv.seen_at) : inv.state !== "void" && "the customer has not opened it yet"].filter(Boolean).join(" · ") + ".")),
     el("div", { class: "ivprev solo" }, invoiceDoc(invView(inv), {})));
@@ -2943,7 +3051,7 @@ function drawDrawer() {
   const emHas = k => !!(o.edm && (o.edm.parts || []).includes(k));
   const edmLine = o.edm && (o.edm.parts || []).length ? el("small", { class: "edsay", id: "edm-say" },
     `Edited in Bloom Desk${o.edm.by ? " by " + o.edm.by : ""}, ${fmtStamp(o.edm.at)}: ${o.edm.parts.map(k => EM_PARTS[k] || k).join(", ")}. `,
-    !isAgain(o) && el("span", { class: "bad" }, (o.source === "shopify" ? "Shopify" : "Hana") + " still has the old ones.")) : null;
+    !noSrc(o) && el("span", { class: "bad" }, (o.source === "shopify" ? "Shopify" : "Hana") + " still has the old ones.")) : null;
   // 063: this is a second delivery / this order has one
   const ag = o.again, rd = o.redelivery;
   const rdLine = ag ? el("div", { class: "rdl" }, el("span", {}, el("b", {}, nthTime(o) + " delivery, no charge. "), againWhy(o),
@@ -2990,7 +3098,7 @@ function drawDrawer() {
       realPic(el("img", { alt: "Your photo of " + (o.arrangement || "this arrangement") }), realM.path, ""), el("span", { class: "pictag" }, "Your photo"))
     : safeUrl(o.image) ? el("a", { class: "pic", ...picLink }, el("img", { src: o.image + (o.image.includes("?") ? "&" : "?") + "width=900", alt: o.arrangement || "Arrangement" }))
     : el("a", { class: "pic none", ...picLink }, el("small", { class: "sub" }, web ? "This product has no picture on the website. Click to open it there."
-      : sent ? "No picture came with this order. Click to open the link the sender included." : "No picture came with this order (Hana sends text only). Click to search for what it looks like."));
+      : sent ? "No picture came with this order. Click to open the link the sender included." : isInv(o) ? "No picture on this order: it came from an invoice. Add one with Change picture or link, or click to search for what it looks like." : "No picture came with this order (Hana sends text only). Click to search for what it looks like."));
   // The size, right on the picture. `pic_size` (loop/sync.py) says whose photo this is: the size's own, or "one" when the
   // website has only one photo for every size. Nothing is claimed about a picture somebody changed here.
   const sizes = sizesOf(o), own = emHas("image") || x.pic_size == null ? null : x.pic_size;
@@ -3013,7 +3121,7 @@ function drawDrawer() {
   const np = wirePrice(o);
   // 059: a change made in Bloom Desk that is still in force (o.ed), and where the source stands
   const edSh = o.ed && o.ed.shopify, edSay = !o.ed ? null
-    : isAgain(o) ? ["", false]
+    : noSrc(o) ? ["", false]
     : o.source !== "shopify" ? ["Hana still shows the old address: change it in Hana too.", true]
     : !edSh || edSh.state === "done" ? ["Shopify has the new address too.", false]
     : edSh.state === "failed" ? [`NOT changed in Shopify: ${edSh.note || "Shopify did not answer"}. Change it in Shopify yourself. Bloom Desk uses the new address.`, true]
@@ -3022,7 +3130,7 @@ function drawDrawer() {
   // 060: its day was changed in Bloom Desk and that change is still in force (o.edw)
   const edwSrc = o.edw && o.edw.src || {}, edwLine = o.edw && el("small", { class: "edsay", id: "edw-say" },
     `Day changed in Bloom Desk${o.edw.by ? " by " + o.edw.by : ""}, ${fmtStamp(o.edw.at)} (it was ${edwSrc.date ? fmtDate(edwSrc.date) : "no day"}${edwSrc.window ? ", " + edwSrc.window : ""}). `,
-    !isAgain(o) && el("span", { class: "bad" }, o.source === "shopify" ? "Shopify still shows the old day." : "Hana still shows the old day: change it in Hana too."));
+    !noSrc(o) && el("span", { class: "bad" }, o.source === "shopify" ? "Shopify still shows the old day." : "Hana still shows the old day: change it in Hana too."));
   const dayBtn = edwCan(o) && B("Change day", () => editWhenBox(o), "s q", { title: "Change the day or the time. It asks first." });
   const secTo = o.fulfil === "delivery" ? S("to", "pin", "Deliver to", r ? [el("b", { class: "big" }, r.name || o.for || ""), el("div", { class: "addr" }, addr),
         el("div", { class: "acts" }, el("a", { class: "btn s q", href: "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(addr), target: "_blank", rel: "noopener noreferrer" }, icon("pin", 15), " Map"),
@@ -3047,7 +3155,7 @@ function drawDrawer() {
   const secCard = x.card ? S("card", "card", ["Card message ", B("Copy", () => copyText(x.card, "Card message"), "s q"), " ", emEdit("card")], el("div", { class: "quote" }, x.card),
         emHas("card") && el("small", { class: "edsay", id: "edm-card" }, el("span", { class: "bad" }, "Added or changed in Bloom Desk. To write it, use “Write it in Card Studio” on the shop PC: that hands this message over. Card Studio's own list does not have it until then.")),
         el("div", { class: "acts" }, ON_SHOP_PC && B([icon("card", 15), " Write it in Card Studio"], () => openStudio("card", o.order, false, { m: x.card, to: ((o.recipient || {}).name || o.for || ""), day: o.due_date || "", ch: emHas("card") }), "s", { title: "Opens this card in Card Studio, ready to write on the right card." }),
-          el("small", { class: "sub" }, isAgain(o) ? "Needs the card again? Write it, or use the first one." : x.card_written ? "Written by the pen " + fmtStamp(x.card_written) : "Not written yet")))
+          el("small", { class: "sub" }, isAgain(o) ? "Needs the card again? Write it, or use the first one." : isInv(o) && !x.card_written ? "" : x.card_written ? "Written by the pen " + fmtStamp(x.card_written) : "Not written yet")))
     : open_(o) ? S("card", "card", "Card message", el("small", { class: "sub" }, "This order came without a card message."),
         el("div", { class: "acts" }, B("+ Add a card message", () => editMoreBox(o, "card"), "s", { id: "add-card", title: "Type the message here. It asks before it saves." }))) : null;
   const secBanner = x.banner ? S("banner", "ribbon", ["Banner ", x.banner.text && B("Copy", () => copyText(x.banner.text, "Banner wording"), "s q")],
@@ -3074,6 +3182,10 @@ function drawDrawer() {
   const secBuyer = S("buyer", "customers", "Buyer", c ? [el("div", { class: "row" }, el("b", { class: "grow" }, c.name || "No name"), B(`${c.orders} order${c.orders === 1 ? "" : "s"} · ${money(c.spent)}`, () => openCustomer(c.id), "s q")),
         el("div", { class: "acts" }, c.phones.map(p => el("a", { class: "btn s q", href: "tel:" + p }, icon("phone", 15), " " + phoneNice(p))),
           c.phones.slice(0, 1).map(p => B([icon("chat", 15), " Text"], () => openChat(p), "s q")), c.emails.map(e => el("a", { class: "btn s q", href: "mailto:" + e }, e))), texts]
+        : x.invoice ? [el("div", { class: "row" }, el("b", { class: "grow" }, x.buyer || "No name"), B("Invoice " + invNo(x.invoice.number), () => invOpen(x.invoice.id), "s q", { id: "o-invoice" })),
+            el("div", { class: "acts" }, x.invoice.phone && el("a", { class: "btn s q", href: "tel:" + x.invoice.phone }, icon("phone", 15), " " + phoneNice(x.invoice.phone)),
+              x.invoice.phone && B([icon("chat", 15), " Text"], () => openChat(x.invoice.phone), "s q"), x.invoice.email && el("a", { class: "btn s q", href: "mailto:" + x.invoice.email }, x.invoice.email)),
+            el("small", { class: "sub" }, "Paid by invoice. No automatic messages go to this customer.")]
         : el("small", {}, x.buyer || "No buyer details", x.wire_no ? " · wire order " + x.wire_no : "", o.channel === "walkin" ? " (walk-in sales have no customer record)" : ""));
   const secTrack = o.channel !== "walkin" && o.channel !== "wire" ? S("track", "messages", "Customer's tracking page",
       // the very link the customer gets in the email / text, written out so it can be read, selected and checked (owner 2026-12-03)
@@ -3130,6 +3242,13 @@ function cancelSays(o, shop) {      // [sentence, is a warning]; shop = the Shop
   if (isAgain(o)) return [
     ["Only this second delivery is cancelled. The first one stays in the history as delivered.", false],
     ["Nobody is told and no money moves.", false],
+    shopHas(o) ? [`${drv} has it ${o.status === "out" ? "and is on the way with it" : "on the route"}. It leaves the driver app: tell ${drv === "The driver" ? "the driver" : drv}.`, o.status === "out"] : null,
+    burqLive(o) && open_(o) ? ["A Burq courier is booked for it. This does NOT cancel the courier: cancel it in Burq (app.burqup.com).", true] : null,
+    ["A wrong tap can be taken back: open the order and press Put it back.", false]].filter(Boolean);
+  if (isInv(o)) return [
+    ["It leaves Today, Orders, Deliveries and the sales figures. It stays in All orders, marked Cancelled.", false],
+    ["The invoice stays paid and no money is refunded. Giving money back is your own step.", true],
+    ["Nobody is told.", false],
     shopHas(o) ? [`${drv} has it ${o.status === "out" ? "and is on the way with it" : "on the route"}. It leaves the driver app: tell ${drv === "The driver" ? "the driver" : drv}.`, o.status === "out"] : null,
     burqLive(o) && open_(o) ? ["A Burq courier is booked for it. This does NOT cancel the courier: cancel it in Burq (app.burqup.com).", true] : null,
     ["A wrong tap can be taken back: open the order and press Put it back.", false]].filter(Boolean);
@@ -3193,7 +3312,7 @@ function redeliverBox(o) {
     list.replaceChildren(...[
       [`It goes into To make for ${f.date === home.today ? "today" : dayLabel(f.date) || "that day"}, marked Redelivery, with the same address, items and card. You can change any of them on it afterwards.`, false],
       ["This first delivery stays in the history, with its photos.", false],
-      [`No charge and no refund: no money moves, and the sale is counted once. ${src} keeps showing it as delivered.` + (o.channel === "wire" ? " The wire service is not told." : ""), false],
+      [`No charge and no refund: no money moves, and the sale is counted once.${isInv(o) ? "" : ` ${src} keeps showing it as delivered.`}` + (o.channel === "wire" ? " The wire service is not told." : ""), false],
       !buyer ? ["Nobody is messaged.", false] : tell.checked ? ["The buyer gets nothing now, and one message when it is delivered.", false] : ["The buyer is not messaged at all. Tell them yourself.", false],
       waits && ["Their review invitation and thank-you code wait until the day after the second delivery.", false]].filter(Boolean).map(([s]) => el("li", {}, s)));
     const w = wrong(); hint.textContent = w; yes.disabled = !!w;
@@ -3251,7 +3370,7 @@ function editSays(o, moved, pick) {      // [sentence, is a warning]
   const d = o.delivery, drv = d && d.driver ? d.driver.split(" ")[0] : "";
   return [
     ["Bloom Desk, the driver app, the map and Burq use the new details from now on.", false],
-    isAgain(o) ? null : o.source === "shopify" ? ["Shopify gets the new address too, within a minute or two.", false]
+    noSrc(o) ? null : o.source === "shopify" ? ["Shopify gets the new address too, within a minute or two.", false]
       : ["Hana keeps the old address: it cannot be changed from here. Change it in Hana too." + (o.channel === "wire" ? " The wire service is not told." : ""), true],
     shopHas(o) ? [`${drv || "The driver"} has this stop${o.status === "out" ? " and is on the way" : ""}. The driver app shows the new address at its next refresh: tell ${drv || "the driver"}.`, o.status === "out"] : null,
     burqLive(o) && open_(o) ? ["A Burq courier is already booked with the OLD address. Change or cancel it in Burq (app.burqup.com).", true] : null,
@@ -3319,7 +3438,7 @@ function editToBox(o) {
       m.remove();
       await Promise.all([refresh(), route.order && loadDetail()]);
       if (detail) detail.line = feedLine(detail.id);
-      toast("Changed: " + label(o) + (isAgain(o) ? "" : o.source === "shopify" ? ". Shopify follows in a minute or two." : ". Hana still has the old address."));
+      toast("Changed: " + label(o) + (noSrc(o) ? "" : o.source === "shopify" ? ". Shopify follows in a minute or two." : ". Hana still has the old address."));
     }
     catch (e) { toast("Not changed: " + e.message, true); save.disabled = false; }
     finally { busy = false; show(); }
@@ -3343,7 +3462,7 @@ function whenSays(o, dayMoved) {      // [sentence, is a warning]
   return [
     ["Today, Orders, Deliveries and the prep sheet show it on the new day and time.", false],
     o.customer ? ["The buyer is not messaged. Their tracking page shows the new day: tell them yourself if they did not ask for it.", false] : null,
-    isAgain(o) ? null : o.source === "shopify" ? ["Shopify keeps the old day (the day on a Shopify order cannot be changed), so Card Studio and Ribbon Studio still list it under the old day.", true]
+    noSrc(o) ? null : o.source === "shopify" ? ["Shopify keeps the old day (the day on a Shopify order cannot be changed), so Card Studio and Ribbon Studio still list it under the old day.", true]
       : ["Hana keeps the old day: change it in Hana too." + (o.channel === "wire" ? " The wire service is not told." : ""), true],
     !dayMoved && shopHas(o) ? [`${drv || "The driver"} has this stop: tell ${drv || "the driver"} about the new time.`, false] : null,
     burqLive(o) && open_(o) ? ["A Burq courier is already booked. This does NOT change the courier: change or cancel it in Burq (app.burqup.com).", true] : null].filter(Boolean);
@@ -3373,7 +3492,7 @@ function editWhenBox(o) {
       m.remove();
       await Promise.all([refresh(), route.order && loadDetail()]);
       if (detail) detail.line = feedLine(detail.id);
-      toast(`Changed: ${label(o)}. Now ${dayLabel(f.date)}${f.win.trim() ? " \u00b7 " + f.win.trim() : ""}.` + (o.source === "shopify" || isAgain(o) ? "" : " Hana still has the old day."));
+      toast(`Changed: ${label(o)}. Now ${dayLabel(f.date)}${f.win.trim() ? " \u00b7 " + f.win.trim() : ""}.` + (o.source === "shopify" || noSrc(o) ? "" : " Hana still has the old day."));
     }
     catch (e) { toast("Not changed: " + e.message, true); save.disabled = false; }
     finally { busy = false; show(); }
@@ -3398,8 +3517,8 @@ function moreSays(o, ch) {      // [sentence, is a warning]; ch = the parts that
   return [
     ["Bloom Desk, the prep sheet and the driver app show the new details at once.", false],
     o.customer ? ["The buyer is not messaged." + (seen.length ? ` Their tracking page and later emails show the new ${seen.join(", ")}.` : ""), false] : null,
-    isAgain(o) ? null : [`${src} is not changed from here: it keeps what it has.` + (o.channel === "wire" ? " The wire service is not told." : ""), true],
-    "items" in ch && !isAgain(o) ? [`Prices and the total stay as they are. A different price is charged or refunded in ${src}.`, true] : null,
+    noSrc(o) ? null : [`${src} is not changed from here: it keeps what it has.` + (o.channel === "wire" ? " The wire service is not told." : ""), true],
+    "items" in ch && isInv(o) ? ["Prices and the total stay as they are. The invoice itself is not changed.", false] : "items" in ch && !isAgain(o) ? [`Prices and the total stay as they are. A different price is charged or refunded in ${src}.`, true] : null,
     "card" in ch ? ["To write the card, press “Write it in Card Studio” on this order afterwards (shop PC). Card Studio's own list does not have this message until then.", true] : null,
     "tone" in ch ? [ch.tone === "quiet" ? "Sympathy: messages use plain wording, and no review reminder or review text is sent." : "No longer marked sympathy: messages use the usual wording.", false] : null].filter(Boolean);
 }
